@@ -158,5 +158,51 @@ class NotificationTests(unittest.TestCase):
         self.assertNotIn(self.link, logs.getvalue())
 
 
+class CondorDiagnosticTests(unittest.TestCase):
+    def test_hold_reason_and_codes(self):
+        message = notify.condor_diagnostic(dict(
+            ClusterId=6728, ProcId=0, JobStatus=5, Owner="mazzitel", HoldReasonCode=26,
+            HoldReasonSubCode=0, ExitBySignal=False,
+            HoldReason="mazzitel, Second start not allowed",
+        ))
+        self.assertIn("Job 6728.0", message)
+        self.assertIn("Hold reason: mazzitel, Second start not allowed", message)
+        self.assertIn("Hold code 26 · subcode 0", message)
+        self.assertIn("Exit by signal: false", message)
+
+    def test_missing_attributes(self):
+        job, = scheduler.parse_classads('[{"ClusterId":1,"JobStatus":5}]')
+        self.assertIn("Hold reason unavailable", notify.condor_diagnostic(job))
+
+    def test_unexpected_classad_output(self):
+        for output in ("{}", "[null]", '[{"ClusterId":1,"JobStatus":"5"}]', "warning"):
+            with self.subTest(output=output), self.assertRaises(ValueError):
+                scheduler.parse_classads(output)
+
+    def test_sensitive_diagnostics(self):
+        secret = ("https://discord.com/api/webhooks/123/secret "
+                  "Authorization: Bearer mytoken https://example.org/key/approval password=12345")
+        output = "Failed to transfer output files " + secret
+        self.assertEqual(notify.diagnostic_excerpt(output), "Transfer diagnostic: Failed to transfer output files.")
+        message = notify.condor_diagnostic(dict(ClusterId=3, ProcId=0, JobStatus=5, HoldReason=output))
+        for value in ("mytoken", "12345", "https://"):
+            self.assertNotIn(value, message)
+        self.assertIn("inspect the job ClassAd locally", message)
+
+    def test_one_diagnostic_update_preserves_existing_marker(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "markers.json"
+            path.write_text('{"hold":{"count":7,"sent":1},"other":{"count":2,"sent":4}}')
+            with patch.object(notify, "deliver", return_value=True) as deliver:
+                for enriched in (False, True, True):
+                    notify.Notifier(path, reminder_seconds=1).fault(
+                        "hold", "HOLD", "reason", "local", once=True, enriched=enriched
+                    )
+                self.assertEqual(deliver.call_count, 1)
+            markers = json.loads(path.read_text())
+            self.assertEqual(markers["hold"]["count"], 10)
+            self.assertEqual(markers["other"], {"count": 2, "sent": 4})
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -74,6 +74,79 @@ def approval_message(output, link):
     return "HTCondor message:\n```\n" + "\n".join(lines) + "\n```\n" + action if lines else action
 
 
+# Free-form logs can contain secrets even without a recognizable token format.
+# Extract only known diagnostic phrases, with no surrounding log text.
+SIGNATURES = (
+    ("Transfer", r"failed to transfer (?:input|output) files|spooling input data files"),
+    ("Authentication", r"authentication failed|invalid credentials|token expired"),
+    ("Resources", r"out of memory|gone over memory limit|disk quota exceeded|no space left on device"),
+    ("Infrastructure", r"job disconnected too long|connection refused|connection timed out"),
+    ("Worker stderr", r"ModuleNotFoundError|FileNotFoundError|PermissionError|Segmentation fault"),
+    ("Submission", r"failed to connect to (?:local )?schedd|submit file is not readable"),
+)
+
+
+def diagnostic_excerpt(output):
+    for category, pattern in SIGNATURES:
+        match = re.search(pattern, output, re.I)
+        if match:
+            return f"{category} diagnostic: {match[0]}."
+    return "Reason unavailable in the alert. See local diagnostics."
+
+
+def worker_excerpt(directory, job):
+    cluster, proc = job.get("ClusterId"), job.get("ProcId")
+    if type(cluster) is not int or type(proc) is not int:
+        return directory, ""
+    path = directory / f"stderr-{cluster}.{proc}.txt"
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, "rb") as handle:
+            info = os.fstat(handle.fileno())
+            if not stat.S_ISREG(info.st_mode):
+                return path, ""
+            handle.seek(max(0, info.st_size - 8192))
+            return path, "\n" + diagnostic_excerpt(handle.read(8192).decode(errors="replace"))
+    except OSError:
+        return path, ""
+
+
+def condor_diagnostic(job):
+    def number(key):
+        value = job.get(key)
+        return str(value) if type(value) is int else "unavailable"
+
+    lines = [f"Job {number('ClusterId')}.{number('ProcId')} · status {number('JobStatus')}"]
+    reason = job.get("HoldReason")
+    if isinstance(reason, str) and reason.strip():
+        # Preserve complete recognized safe policy messages. Other ClassAds
+        # can embed arbitrary paths, headers, and unlabeled secrets.
+        owner = job.get("Owner")
+        if (isinstance(owner, str) and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_.-]{0,31}", owner)
+                and reason == f"{owner}, Second start not allowed"):
+            lines.append(f"Hold reason: {reason}")
+            lines.append("Check the job event log and first execution before deciding on recovery.")
+        elif re.fullmatch(
+            r"Spooling input data files|Job has gone over memory limit of [0-9]{1,12} megabytes"
+            r"|Job exited with (?:exit code|signal) [0-9]{1,10}", reason
+        ):
+            lines.append(f"Hold reason: {reason}")
+        else:
+            lines.append(diagnostic_excerpt(reason))
+            lines.append("Full hold reason: inspect the job ClassAd locally.")
+    elif job.get("JobStatus") == 5:
+        lines.append("Hold reason unavailable.")
+    if job.get("JobStatus") == 5 or reason:
+        lines.append(f"Hold code {number('HoldReasonCode')} · subcode {number('HoldReasonSubCode')}")
+    if type(job.get("ExitBySignal")) is bool:
+        lines.append(f"Exit by signal: {str(job['ExitBySignal']).lower()}")
+    if type(job.get("ExitCode")) is int:
+        lines.append(f"Worker exit code: {number('ExitCode')}")
+    if len(lines) == 1:
+        lines.append("Reason unavailable.")
+    return "\n".join(lines)
+
+
 def deliver(message, webhook=WEBHOOK, timeout=3):
     """Send one message without redirects, secret logging or response-body reads."""
     connection = None
@@ -145,7 +218,7 @@ class Notifier:
         print("FLASH Discord notification could not be delivered.", flush=True)
         return False
 
-    def fault(self, key, title, message, reference, *, run=None, approval=None, after=1, error=None):
+    def fault(self, key, title, message, reference, *, run=None, approval=None, after=1, error=None, once=False, enriched=False):
         if error is not None:
             self.reported_exception = error
         try:
@@ -154,10 +227,13 @@ class Notifier:
             entry["count"] += 1
             last = entry["sent"]
             now = time.time()
-            if entry["count"] >= after and (last is None or
-                    (self.reminder_seconds and now-last >= self.reminder_seconds)):
+            update = enriched and not entry.get("diagnostic_sent")
+            reminder = not once and self.reminder_seconds and last is not None and now-last >= self.reminder_seconds
+            if entry["count"] >= after and (last is None or update or reminder):
                 if self._send(title, message, run, reference, approval):
                     entry["sent"] = now
+                    if enriched:
+                        entry["diagnostic_sent"] = True
             self._save(records)
         except Exception:
             print("FLASH Discord notification state unavailable.", flush=True)

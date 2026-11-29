@@ -17,7 +17,7 @@ from autoreco import (SubmissionError, get_run_number, parse_integer, runs_to_re
                       state_path, submit_job, transfer_job_data, update_reco_done_batch)
 from googletool import get_headers, open_google_sheet, read_all_records
 from noise_jobs import build_iq_v3_jobs, check_run3_inputs
-from notify import Notifier, approval_message, approval_url
+from notify import Notifier, approval_message, approval_url, condor_diagnostic, diagnostic_excerpt, worker_excerpt
 from run3_storage import PILOT, PRODUCTION, RAW
 
 BASE = Path("/home/mazzitel/HFGW/analysis-runtime/autoreco/Run3")
@@ -47,10 +47,22 @@ def local(path):
 
 
 def condor_query(command, attempt):
-    return json.loads(subprocess.check_output(
+    output = subprocess.check_output(
         [command, "-constraint", f'FlashRun3Attempt == "{attempt}"',
-         "-attributes", "ClusterId,JobStatus,ExitCode,ExitBySignal", "-json"],
-        text=True).strip() or "[]")
+         "-attributes", "ClusterId,ProcId,JobStatus,Owner,HoldReason,HoldReasonCode,HoldReasonSubCode,ExitCode,ExitBySignal", "-json"],
+        text=True)
+    return parse_classads(output)
+
+
+def parse_classads(output):
+    jobs = json.loads(output.strip() or "[]")
+    if not isinstance(jobs, list) or any(
+        not isinstance(job, dict)
+        or any(type(job.get(key)) is not int for key in ("ClusterId", "JobStatus"))
+        for job in jobs
+    ):
+        raise ValueError("Unexpected HTCondor ClassAd output")
+    return jobs
 
 
 def lookup(attempt):
@@ -144,8 +156,9 @@ def reconcile(run_dir, state, run, url, retention, dry_run, notifier=None, max_a
     if notifier:
         if job["JobStatus"] == 5:
             notifier.fault(f"hold:{incident}:{attempt}", "HTCondor HOLD",
-                           f"Cluster {job['ClusterId']} is held. Inspect its HoldReason locally.",
-                           reference, run=run)
+                           condor_diagnostic(job),
+                           reference, run=run, once=True,
+                           enriched=isinstance(job.get("HoldReason"), str) and bool(job["HoldReason"].strip()))
         else:
             notifier.resolved(f"hold:{incident}:{attempt}", "HTCondor HOLD cleared",
                               f"Cluster {job['ClusterId']} is observed outside HOLD.",
@@ -202,10 +215,12 @@ def reconcile(run_dir, state, run, url, retention, dry_run, notifier=None, max_a
         save_state(run_dir, state)
     if notifier and state["attempt_number"] >= min(2, max_attempts):
         exhausted = state["attempt_number"] >= max_attempts
+        stderr, worker_note = worker_excerpt(directory, job)
         notifier.fault(f"reconstruction:{incident}" + (":exhausted" if exhausted else ""),
                        "ROOT reconstruction retries exhausted" if exhausted else "Repeated ROOT reconstruction failure",
-                       f"Attempt {state['attempt_number']} ended unsuccessfully. Inspect worker diagnostics locally.",
-                       reference, run=run)
+                       f"Attempt {state['attempt_number']} ended unsuccessfully.\n"
+                       + condor_diagnostic(job) + worker_note,
+                       stderr if worker_note else reference, run=run)
     if state.get("failed_at", time.time()) + retention*86400 <= time.time():
         clean_attempt(directory, dry_run=dry_run)
     return False
@@ -547,7 +562,7 @@ def cycle(root, settings, args):
                 notifier.fault("condor:auth" if link else f"submit:{root.name}:{run}",
                                "HTCondor authentication required" if link else "HTCondor submission failed",
                                approval_message(output, link) if link else
-                               "Condor did not confirm submission. Inspect the local submission diagnostics.",
+                               "Condor did not confirm submission. " + diagnostic_excerpt(output),
                                submit.parent / "submit_error.json", run=run, approval=link, error=error)
             raise
         state.update(cluster=cluster, phase="submitted")
