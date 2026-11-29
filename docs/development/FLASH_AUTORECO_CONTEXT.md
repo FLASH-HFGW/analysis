@@ -171,6 +171,47 @@ writes. The initial queue check saw one running and one completed job
 with no idle or held jobs. Both later showed Completed. These results
 do not establish publication or reconciliation for those two jobs.
 
+## Run 03219 lease expiry and HOLD diagnostics
+
+On 29 November 2026, Condor job `6728.0` started at 10:56:20 CET,
+disconnected at 11:00:53, and was vacated at 11:36:30 after its
+2,400-second lease expired. At 11:36:42 it entered HOLD with
+`mazzitel, Second start not allowed` (code 26, subcode 0).
+The ClassAd shows one execution and zero completions. Its prior
+`Spooling input data files` reason records the initial spooling hold.
+The recorded idle status before HOLD and the start count indicate that
+the second-start policy blocked re-execution after the vacate. The
+original disconnect cause and the worker's scientific exit are unknown.
+
+The production record is still on attempt 1, in phase `submitted`,
+with cluster `6728` and an empty previous-attempt list. The scheduler
+treats the held job as an occupied slot and does not retry it. No
+accessible event log, worker output, completion status, or publication
+receipt was found. The expected `run03219_iq_v3.1.root` was absent from
+the mounted archive. An earlier direct check returned file-not-found;
+the integration-day repeat returned HTTP 401, so direct archive access
+did not independently confirm absence on that repeat.
+
+Before an operator authorizes recovery, verify the canonical archive
+with working credentials, check the scheduler queue and history for
+the run, and have the Condor operator confirm that the old execution
+cannot publish, including any orphaned remote worker. If a valid
+publication exists, reconcile it. If no valid publication exists and
+the old execution is confirmed inactive, retire the held job and
+record the infrastructure interruption under the production lock
+using an explicitly authorized recovery procedure that preserves the
+first attempt and its artifacts. Let the scheduler admit a fresh
+attempt through its normal controls. The current HOLD state alone
+does not establish that a second submission is safe.
+
+The notification-only change at `26127a4` adds ClassAd HOLD reasons
+and numeric codes, sanitized diagnostic excerpts, and one enriched
+update for an existing generic HOLD marker. The 33 autoreco tests and
+six IQ autoreco tests passed. The supplemental noise suite passed six
+of seven tests on both the fix and its official main baseline. The
+existing failure is `test_prepare_only_has_no_external_calls`, whose
+assertion rejects `--max-events` in the shared worker script.
+
 ## Instructions for future Codex sessions
 
 Start with this context, the [Run3 runbook](../run3_root31_runbook.md),
