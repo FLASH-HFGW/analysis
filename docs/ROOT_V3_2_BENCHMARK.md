@@ -455,3 +455,200 @@ The validated ROOT file is
 `/tmp/flash-v32-results/full-multilevel32.root` on `ui.cloudcnaf`.
 Adaptive diagnostics are in `full-adaptive.json` and `full-psds.npz`
 in the same scratch directory.
+
+## Fourth iteration: single MIDAS pass and predecessor PSD
+
+Run 01429 was reconstructed from the same verified staged acquisition.
+The certified mode consumed accepted blocks through a two-block queue,
+with the baseline and burst analysis overlapping on the same host. The
+final certificate was verified against the newly computed same-run values.
+The prior two-pass path used sequential phases. These are shared-host
+wall timings, with one configured FFT worker in each scientific consumer.
+Other isolated benchmark jobs overlapped the new measurements.
+
+| Metric | Previous two-pass v3.2 | Certified one-pass v3.2 |
+| --- | ---: | ---: |
+| Complete MIDAS decoding passes | 2 | 1 |
+| RAW read/decompression | 211.679 s | 114.606 s |
+| Baseline and concurrent burst phase | — | 428.526 s |
+| Threshold processing | 39.807 s | 46.887 s |
+| Filter wall / CPU | 165.710 / 164.177 s | 181.344 / 167.303 s |
+| Coincidences and shifts | 8.327 s | 8.168 s |
+| Post-catalog snippet planning | 0.145 s | 0.145 s |
+| ADC scratch peak | 3,854,540,544 bytes | 3,854,540,544 bytes |
+| ADC scratch write + fetch | 52.549 s | 53.613 s |
+| ROOT write and waveform serialization | — | 7.036 s |
+| Structural validation | — | 5.417 s |
+| Total staged-RAW reconstruction | 703.979 s | 493.982 s |
+| End-to-end with the original staging/checksum | 809.436 s | 599.439 s |
+| Total CPU | 603.256 s | 606.030 s |
+| Peak RSS | 864.207 MiB | 1,260.586 MiB |
+| Final ROOT size | 187,469,564 bytes | 187,469,780 bytes |
+
+The measured wall reduction was 209.997 s (29.8%). The certified run
+had zero deferred ADC frames. Its ADC scratch, 190,793,449-byte HDF5
+baseline and ROOT file coexisted during finalization, for approximately
+4.233 GB of temporary products. Independent regression readback is a
+separate audit and is excluded from all reconstruction timings.
+Normalized thresholds and the fixed-PSD filter used the same arithmetic
+as the two-pass reference.
+
+Six pilot events required 75,497,472 bytes for native ADC words.
+ZSTD-1 frame compression stored 54,513,146 bytes at 0.101 s of encoder
+CPU. Byte-plane shuffling followed by the same codec stored 48,039,479
+bytes at 0.192 s. The byte-plane pilot decoded exactly back to the
+original words. It is a smaller candidate for the exact deferred
+representation, with a CPU tradeoff. The full fallback benchmark uses
+the original frame encoding. The six-lane cache is needed for samples
+whose final classification depends on the global mean and RMS.
+
+### Run sequence and warm-start compatibility
+
+Run 01429 reproduced all 67 baseline datasets, all 853,686 threshold
+rows, the legacy and 3/5/7 coincidence tuples and clusters, and every
+fixed-PSD noise diagnostic. Its 2 µs 3 RMS catalog has 6,679 pairs and
+18 triples. There are zero 5/7 RMS tuples and zero fixed-PSD candidates.
+The independent audit verified all six original words at each of the
+1,351,784 retained sample times and the 6,592 intervals. The elevated
+six-event pilot matched all 4,035 matched candidates in both certified
+and deferred one-pass paths. Certified pilot repeats took 4.885 and
+7.281 s on the shared host. The 23 I/Q tests include early inherited
+filter eligibility, discontinuity reset, checksum rejection, and
+lossless frame limits.
+
+The valid Run 01429 record was rejected for Run 01430 because
+the Run 01429 CryoSwitch state changed between BOR and EOR.
+The recorded receiver, ADC, LO and template fingerprints for
+01430–01432 agree at both endpoints. Each run has 1,000 accepted
+digitizer events in one segment and 209 complete one-second windows.
+Their staged RAW files were verified byte for byte against the
+read-only canonical mount and have Adler-32 values `4132e66e`,
+`b6da8d79` and `73987a8b`. Direct GFAL checksum queries returned
+HTTP 401. The mount comparison and complete reconstruction provided
+the checks used here. The ODB supplied the switch, TWPA and pump
+states. An independent FET readback was unavailable.
+
+To keep the benchmark bounded in time, predecessor fits were prepared
+from the verified RAW training blocks and archived v3.1 statistics.
+The new one-pass reconstructions ran concurrently on the shared host
+and validated all 67 v3.1 datasets independently for each acquisition.
+Each post-validation export agreed with its prepared model body,
+including every PSD bin, except for its UTC creation timestamp.
+The exports always represent current-run measurements.
+In particular, Run 01432 uses the fresh measurement from 01431,
+rather than passing on the 01430 PSD. All runs used the certified
+same-acquisition streaming path independently of PSD selection.
+
+| Run | Applied PSD source | Staged wall | CPU | Peak RSS | ROOT bytes | Threshold rows | Matched rows | 3 RMS pairs / triples at 2 µs |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 01430 | Current run | 499.750 s | 599.612 s | 1,252.6 MiB | 187,374,955 | 853,558 | 0 | 6,559 / 13 |
+| 01431 | 01430 | 524.768 s | 640.984 s | 1,257.6 MiB | 187,704,446 | 856,630 | 0 | 6,758 / 21 |
+| 01432 | 01431 | 514.835 s | 614.733 s | 1,248.4 MiB | 187,331,850 | 851,232 | 0 | 6,684 / 26 |
+
+All three runs used exactly one MIDAS pass. The 5/7 RMS tuples were
+zero at 2 µs in each. A complex matched-filter threshold of 6 produced
+zero full-run candidates. With the inherited PSD, filtering entered
+the first segment at the 121-sample boundary guard rather than
+after the 524,288 training samples plus guard. Convolution support
+and ADC timing stayed in the target acquisition.
+
+| Run | Current noise RMS in mV (010 / 011 / 012) | Applied RMS in mV (010 / 011 / 012) | Local PSD band p95/p05 range |
+| --- | --- | --- | --- |
+| 01430 | 9.7001 / 6.1999 / 3.8225 | 9.7001 / 6.1999 / 3.8225 | 1.030–1.037 |
+| 01431 | 9.7388 / 6.2099 / 3.8450 | 9.7001 / 6.1999 / 3.8225 | 1.043–1.048 |
+| 01432 | 9.5778 / 6.1451 / 3.7853 | 9.7388 / 6.2099 / 3.8450 | 1.017–1.020 |
+
+Across TM010/TM011/TM012, the current training-band powers for
+01431 relative to 01430 were 1.0204 / 0.9957 / 1.0143. For 01432
+relative to 01431 they were 0.9589 / 0.9888 / 0.9724. The corresponding
+run-wide median band-power ratios were 1.0016 / 1.0038 / 1.0047 and
+0.9863 / 0.9795 / 0.9803.
+
+### Paired same-estimator noise comparison
+
+Runs 01431 and 01432 compare A (current fixed), B (predecessor
+fixed) and C (predecessor plus 20 s updates), all with mean Welch.
+Each arm uses 11 held-out blocks and 34,595,022 evaluated sample
+times summed across the three modes. Updates only train on a past
+block, with the same 7 RMS peak veto. Each injection amplitude is
+set by the same current-fixed model noise scale in all three arms.
+All arms use the archived global centering convention. PSD training
+uses only earlier ADC blocks for an evaluation interval.
+All arms produced zero noise-only triggers in this limited exposure.
+
+| Run | Arm | Mean absolute variance error | Recovery at nominal SNR 6 / 4,224 | Recovery at nominal SNR 8 / 4,224 | Arm CPU |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 01431 | A | 1.590% | 2,218 | 4,213 | 11.072 s |
+| 01431 | B | 1.648% | 2,277 | 4,214 | 11.105 s |
+| 01431 | C | 0.549% | 2,259 | 4,215 | 11.199 + 0.282 s |
+| 01432 | A | 1.060% | 2,246 | 4,220 | 10.769 s |
+| 01432 | B | 2.045% | 2,039 | 4,215 | 10.365 s |
+| 01432 | C | 0.618% | 2,155 | 4,217 | 10.527 + 0.280 s |
+
+Arm C lists evaluation and PSD fit CPU separately. Combined study
+peak RSS was 297.6 MiB for 01431 and 298.2 MiB for 01432, including
+all arms, FFT workspaces and diagnostic spectra. A transient updated
+model used 35,336 bytes of resident arrays. The median
+99.9th-percentile score in 01431 was 2.632, 2.651 and 2.646 for A/B/C,
+and 2.657, 2.615 and 2.640 in 01432. At nominal SNR 8, median absolute
+timing error was zero samples in each arm. Median amplitude ratios
+were 1.0036–1.0049 and lag-corrected absolute phase errors were
+0.0577–0.0595 rad. All arms recovered all SNR 12 injections.
+On the fresh-reference run 01430, fixed mean Welch recovered
+2,288/4,224 at SNR 6 and 4,211/4,224 at SNR 8. Its separate
+current-run adaptive median-Welch control recovered 2,234 and 4,209.
+
+The matched hardware state was sufficient to reuse the PSD under
+the documented policy. It did not prevent changes in normalization
+and recovery from one run to the next. Mean-Welch updates reduced
+variance error in both warm-start runs. At nominal SNR 6 their
+recovery ranked between the two fixed arms in each run. These are
+descriptive model-injection results, and adaptive operation remains
+outside the producer. The 01429 output is `full-certified32.root`
+under `/tmp/flash-v32-results` on `ui.cloudcnaf`. The sequence outputs,
+exported records and sampled PSD studies are under its `sequence`
+directory.
+
+
+### Deferred one-pass fallback without a statistics certificate
+
+The corrected full deferred run also passed the bitwise regression
+against the two-pass reference, including its PSD and kernel trees,
+threshold catalog, all coincidence tiers and clustered associations.
+Its retained ADC words matched the independently verified certified
+output. The first deferred attempt supplied the sampling rate as a JSON
+scalar and changed float32 Welch rounding. It was excluded from the
+validated benchmark. The corrected path uses the archived NumPy scalar,
+and the same precision is used by the paired study described above.
+
+| Metric | Deferred one-pass v3.2 |
+| --- | ---: |
+| Complete MIDAS decoding passes | 1 |
+| RAW read/decompression | 113.491 s |
+| Baseline and frame capture | 402.203 s |
+| Deferred burst scan | 271.430 s |
+| Threshold processing | 36.741 s |
+| Filter wall / CPU | 141.027 / 139.722 s |
+| Coincidences and shifts | 8.030 s |
+| Post-catalog snippet planning | 0.137 s |
+| Encoded ADC frames | 9,079,217,920 bytes |
+| Peak ADC scratch | 9,137,047,072 bytes |
+| Peak total temporary products | 9,327,840,521 bytes |
+| Frame write / replay | 22.119 / 81.265 s |
+| Candidate spool write / fetch | 10.270 / 9.396 s |
+| ROOT write and waveform serialization | 4.686 s |
+| Structural validation | 5.548 s |
+| Total staged-RAW reconstruction | 703.245 s |
+| End-to-end with the original staging/checksum | 808.702 s |
+| CPU | 586.027 s |
+| Peak RSS | 1,224.004 MiB |
+| Output | 187,469,780 bytes |
+
+The deferred path takes one bank-decoding pass even for unseen runs,
+but stores all six accepted ADC lanes in compressed form. In this
+measurement it was 0.734 s faster than the historical
+two-pass run. Releasing consumed frame batches avoided holding the
+entire candidate spool and the entire frame store simultaneously.
+A compact, exact path for previously unseen acquisitions remains
+open. The validated deferred output is `full-single-exact32.root`
+in the Run 01429 scratch directory.
