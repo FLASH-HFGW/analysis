@@ -161,3 +161,90 @@ the fixed noise scale, and timing. This compares a preceding-block
 robust update to the current fixed mean-Welch fit. It does not isolate
 the effect of update cadence from the robust estimator. Reconstruction
 continues to use the fixed model.
+
+## Single-pass experimental producer
+
+`examples/reconstruct_iq_v32_single.py` opens MIDAS once. An optional
+callback on the existing v3.1 analyzer receives exactly the accepted ADC
+lanes and continuity IDs after its layout, bank and serial checks.
+The unchanged baseline code owns windowing, PSDs, exact population
+statistics, event timing and auxiliary extraction. The callback never
+reopens or reparses MIDAS. Native ZSTD-4 ROOT conversion keeps the
+v3.1 manifest and API, with `BurstV32` written after burst finalization.
+The existing two-pass producer remains a regression reference.
+
+For a new acquisition, the single decoder saves lossless ZSTD-1 frames
+of the six ADC lanes only. The batch files are deleted as the deferred
+scan consumes them. Calibration, auxiliary banks, compressed MIDAS
+headers and extra digitizer channels are absent from this cache.
+The buffer contains a bounded number of event blocks in RAM and has
+a configured disk limit on each ADC intermediate. Exact catalog
+finalization replays these frames with the global mean and RMS. Then
+the existing candidate-adjacent stage supplies selective waveforms.
+The frame replay decodes a temporary ADC representation, with one
+complete MIDAS decompression and bank-decoding pass.
+
+The final AC RMS and centered mean are required inputs, not merely
+metadata. An arbitrary later suffix can change the cutoff for earlier
+samples, including splitting already observed episodes. For the fixed
+filter the exact operation is voltage conversion, subtraction of
+the final complex mean and rounding to complex64 *before* convolution.
+A post-convolution DC correction cannot in general reproduce that
+rounding at every sample. These dependencies make incompletely known
+normalization unsafe as a basis for exact pruning. The lossless
+deferred representation retains all accepted lane values in that
+case. It is an exact fallback with substantial scratch use.
+
+For repeat processing of a validated acquisition,
+`--reference same_run_v31.root --certify-reference` uses that exact
+statistics and timing certificate. A two-block queue hands accepted
+raw ADC blocks to the burst worker while the baseline runs. The
+worker keeps the candidate-adjacent spool, with no full deferred ADC
+cache. Before publication the producer verifies the inventory,
+configuration, per-mode means and AC RMS and all reference datasets
+from the actual input. A mismatch fails without publishing the ROOT
+result. This path is for the same acquisition and measured statistics.
+A predecessor noise PSD can never serve as a current-run normalization
+certificate. Separate timing counters account for overlapping
+baseline and burst work.
+
+## Noise initialization records
+
+A run may export the current-run noise fit after successful ROOT
+validation with `--export-noise runNNNNN-noise.json`. This is a
+SHA-256-integrity-checked versioned JSON envelope. Each mode specifies
+its ADC-referred two-sided unshifted frequency grid, density, estimator,
+float32 representation, window and overlap, PSD-floor and complex-RMS
+normalization conventions, training range and peak, template, and
+local band-power stationarity. Its body includes acquisition timestamp,
+UTC creation time, source run, RAW Adler-32, and receiver-state
+fingerprint.
+
+`--predecessor` tests an explicit record. `--noise-directory` tests
+earlier records in descending run number and chooses the first
+compatible one. Rejection reasons are recorded, and fresh in-run
+training is the fallback. The policy requires a source within six
+hours, matching ADC format and mapping, LO and IF coordinates,
+TWPA/pump and CryoSwitch settings, attenuation and recorded FET,
+gain and filter settings when available. It requires stable recorded
+BOR/EOR state, exact estimator and template definitions, valid PSD
+density and recomputed normalization, at least ten baseline windows,
+a 95th-to-5th-percentile local power ratio at most 1.20, and a
+training peak at most 7 times the source AC RMS. These are engineering
+acceptance cuts, without an assertion of physical receiver equality
+beyond available metadata.
+
+The inherited model is applied from the first supported sample of the
+first continuity segment, subject to the same convolution and peak
+guards. Subsequent segments estimate fresh local noise. The initial
+current-run measurement is made independently and never replaces
+the inherited model during ordinary reconstruction. ROOT records
+the applied model and, when inherited, the separate current-run PSD
+measurement and its training range. Only the current measurement
+is exported for potential future runs. Every acquisition resets
+convolution, phase estimates, candidate state and coincidences.
+The optional study compares current-run mean-Welch fixed PSD,
+inherited fixed PSD, and inherited PSD followed by causal mean-Welch
+updates. It uses the same estimator in all arms and guards
+evaluation away from adjacent training. Adaptive operation remains
+outside the normal reconstruction path.

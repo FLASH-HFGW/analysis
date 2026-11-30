@@ -106,7 +106,7 @@ def table(group, name, columns):
     return d
 
 
-def process(reader, odb, output, args):
+def process(reader, odb, output, args, *, on_adc=None):
     equipment = odb["Equipment"]
     adc = equipment["NetBox"]["Settings"]
     fs = number(adc["Sampling_rate_MS"], "Sampling_rate_MS") * 1e6
@@ -264,6 +264,8 @@ def process(reader, odb, output, args):
                 totals[mode] = []
         size = len(channels[0])
         append(digitizer, (serial, header.timestamp, received, size, segment))
+        if on_adc is not None:
+            on_adc(segment, received, channels[:6])
         event_starts.append(received)
         event_serials.append(serial)
         if layout == "SPE":

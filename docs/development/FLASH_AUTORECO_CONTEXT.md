@@ -262,3 +262,11 @@ rows, and stages candidate-adjacent decoded blocks for selective
 waveform extraction. The adaptive PSD study is a separate comparison.
 The reconstruction uses the fixed filter and the production v3.1
 workflow remains separate.
+
+A separate single-pass experimental entry point shares accepted ADC
+blocks with the existing baseline analyzer. Same-acquisition validated
+statistics allow compact streaming during replay. New acquisitions use
+size-capped lossless deferred frames for exact global normalization.
+Predecessor PSD records are versioned, configuration-gated and distinct
+from current-run statistics and later PSD measurements. The original
+two-pass entry point remains available for comparison.

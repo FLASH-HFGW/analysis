@@ -122,11 +122,24 @@ def main():
     for name in ("initial", "optimized"):
         parser.add_argument(name, type=Path)
     parser.add_argument("--source", type=Path, help="independently verify words against staged MIDAS")
+    parser.add_argument("--rebuilt-baseline", action="store_true",
+                        help="allow provenance attributes to reflect a fresh baseline reconstruction")
     args = parser.parse_args()
     with uproot.open(args.initial) as original, uproot.open(args.optimized) as optimized:
         a, b = original["BurstV32"], optimized["BurstV32"]
         old, new = load_root(original), load_root(optimized)
-        if str(original["__iq_schema__"]) != str(optimized["__iq_schema__"]):
+        if args.rebuilt_baseline:
+            if old.objects.keys() != new.objects.keys():
+                raise ValueError("baseline object inventory changed")
+            for path, attrs in {
+                "metadata": ("fs_hz", "pairs_json", "iq_convention", "bor_settings_json", "bor_lo_json",
+                             "run_number", "midas_layout"),
+                "timing": ("continuity_basis", "index_reference", "utc_quality", "pps_source"),
+            }.items():
+                for field in attrs:
+                    if old[path].attrs.get(field) != new[path].attrs.get(field):
+                        raise ValueError(f"baseline metadata differs at {path}/{field}")
+        elif str(original["__iq_schema__"]) != str(optimized["__iq_schema__"]):
             raise ValueError("baseline manifest changed")
         datasets = assert_equal_datasets(old, new, (p for p, obj in old.objects.items() if "dtype" in obj))
         for name in CATALOGS:
@@ -161,6 +174,9 @@ def main():
         lengths = waveform["stop"]-waveform["start"]
         np.testing.assert_array_equal(waveform["adc_offset"], np.cumsum(lengths)-lengths)
         count = same_adc(a, b, waveform)
+        for name in ("threshold_parents", "threshold_coincidences", "threshold_clusters", "threshold_background"):
+            if name in a:
+                same_catalog(a, b, name)
         levels = (check_threshold_coincidences(b, threshold, tags, coinc, schema["coincidence_us"])
                   if "threshold_coincidences" in b else None)
         direct = check_midas(args.source, new, b["adc"], waveform) if args.source else None

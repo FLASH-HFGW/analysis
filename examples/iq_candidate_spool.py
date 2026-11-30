@@ -7,7 +7,7 @@ import numpy as np
 class CandidateSpool:
     tile = 256
 
-    def __init__(self, file, pre, post, profile):
+    def __init__(self, file, pre, post, profile, limit=None):
         self.file = file
         self.pre, self.post = pre, post
         self.profile = profile
@@ -15,6 +15,7 @@ class CandidateSpool:
         self.requests = np.empty((0, 2), dtype=np.int64)
         self.index = []
         self.samples = 0
+        self.limit = limit
 
     def feed(self, segment, start, words, candidates):
         begin = time.perf_counter()
@@ -44,6 +45,8 @@ class CandidateSpool:
         for a, b in zip(boundaries[::2], boundaries[1::2]):
             self.index.append((start+a, start+b, self.samples))
             self.samples += b-a
+        if self.limit is not None and 12*self.samples > self.limit:
+            raise ValueError(f"candidate ADC scratch would exceed the {self.limit:,}-byte limit")
         np.ascontiguousarray(words[:, mask].T).tofile(self.file)
         self.requests = self.requests[self.requests[:, 1] > stop]
 

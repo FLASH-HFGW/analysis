@@ -71,7 +71,8 @@ def segment_bounds(timing):
             for rows in [list(group)]}
 
 
-def scan(source, timing, meta, stats, config, fs, args, profile, decoded=None, candidate_spool=None):
+def scan(source, timing, meta, stats, config, fs, args, profile, decoded=None, candidate_spool=None,
+         inherited=None, measured=None):
     pairs = json.loads(meta["pairs_json"])
     scale = np.array(json.loads(meta["bor_settings_json"])["Channel_range_mV"]) * (0.002 / 65535)
     detectors = [Episodes(stats[m]["ac_rms_V"]) for m in MODES]
@@ -85,19 +86,27 @@ def scan(source, timing, meta, stats, config, fs, args, profile, decoded=None, c
         return (words[i] * scale[i] - 1j * words[q] * scale[q] - mean).astype(np.complex64)
 
     stream = blocks(source, timing, meta, profile) if decoded is None else decoded
-    for segment, seq in groupby(stream, key=lambda row: row[0]):
+    for segment_number, (segment, seq) in enumerate(groupby(stream, key=lambda row: row[0])):
+        warm = inherited if segment_number == 0 and inherited else {}
         _, start, current = next(seq)
         previous = current[:, :0]
         first_index = start
         training = current.shape[1] // 2
+        def fit(mode):
+            train = voltage(current[:, :training], mode)
+            model = ImpulseFilter(train, fs, *config[mode])
+            if measured is not None:
+                model.training_peak_rms = float(np.max(abs(train))/detectors[MODES.index(mode)].rms)
+                measured[segment, mode] = (first_index, training, model)
+            return model
+
         for mode in MODES:
             begin = time.perf_counter()
-            cpu = time.process_time()
-            model = ImpulseFilter(voltage(current[:, :training], mode), fs, *config[mode])
-            filters[mode] = model
-            diagnostics[segment, mode] = (first_index, training, model)
+            cpu = time.thread_time()
+            filters[mode] = warm[mode] if mode in warm else fit(mode)
+            diagnostics[segment, mode] = (first_index, 0 if mode in warm else training, filters[mode])
             profile["filter_s"] += time.perf_counter() - begin
-            profile["filter_cpu_s"] = profile.get("filter_cpu_s", 0.) + time.process_time() - cpu
+            profile["filter_cpu_s"] = profile.get("filter_cpu_s", 0.) + time.thread_time() - cpu
         halo = max(f.radius for f in filters.values()) + distance + 1
         if training < halo:
             raise ValueError("digitizer block shorter than filter halo")
@@ -113,10 +122,10 @@ def scan(source, timing, meta, stats, config, fs, args, profile, decoded=None, c
                     eligible.append(np.flatnonzero(amp > 3 * detectors[mode_index].rms))
                 profile["threshold_s"] += time.perf_counter() - begin
                 begin = time.perf_counter()
-                cpu = time.process_time()
+                cpu = time.thread_time()
                 joined = np.concatenate((voltage(previous, mode), z, voltage(following, mode)))
                 left = previous.shape[1]
-                lo = max(left, halo, first_index + training - start + left + halo)
+                lo = max(left, halo, first_index + (0 if mode in warm else training) - start + left + halo)
                 hi = min(left + len(z), len(joined) - halo)
                 matched_before = len(matched)
                 if lo < hi:
@@ -125,10 +134,16 @@ def scan(source, timing, meta, stats, config, fs, args, profile, decoded=None, c
                         matched.append((segment, mode_index, start + index-left, snr,
                                         amplitude.real, amplitude.imag, np.angle(amplitude), residual))
                 profile["filter_s"] += time.perf_counter() - begin
-                profile["filter_cpu_s"] += time.process_time() - cpu
+                profile["filter_cpu_s"] += time.thread_time() - cpu
                 if candidate_spool is not None:
                     eligible.append(np.fromiter((row[2]-start for row in matched[matched_before:]),
                                                 dtype=np.int64))
+            if warm and start == first_index and measured is not None:
+                begin, cpu = time.perf_counter(), time.thread_time()
+                for mode in warm:
+                    fit(mode)
+                profile["filter_s"] += time.perf_counter()-begin
+                profile["filter_cpu_s"] += time.thread_time()-cpu
             if candidate_spool is not None:
                 candidate_spool.feed(segment, start, current, eligible)
 
