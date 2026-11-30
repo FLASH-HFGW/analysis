@@ -55,11 +55,13 @@ discovery significance require calibration.
 Run the v3.1 analyzer with its compact defaults, `--archive-midas-aux`,
 and `--split-pairs '{"TM010":[0,1],"TM011":[2,3],"TM012":[4,5]}'`. Use
 `examples/benchmark_iq_v32.py intermediate.h5 local31.root --canonical archived31.root`
-to serialize and compare the local replay, then run:
+to serialize and compare the local replay. For the initial retention and RAW
+replay path, run:
 
 ```sh
 python examples/reconstruct_iq_v32.py run01429.mid.gz local31.root test32.root \
-  config/root_v32_run01429.json --raw-adler32 e1fdf17f
+  config/root_v32_run01429.json --raw-adler32 e1fdf17f \
+  --retain matched all-threshold --replay-snippets
 python examples/validate_iq_burst_v32.py run01429.mid.gz local31.root \
   config/root_v32_run01429.json
 ```
@@ -213,3 +215,94 @@ identical to the initial benchmark. The same local runtime and
 single-thread limits were used. End-to-end totals use the same measured
 baseline, staging and checksum times as the initial report. The
 full-run measurements remain single observations on a shared host.
+
+| Metric | v3.1 | Initial v3.2 | Optimized v3.2 |
+| --- | ---: | ---: | ---: |
+| MIDAS passes | 1 | 3 | 2 |
+| RAW read and unpack (s) | 110.641 | 324.125 | 214.348 |
+| ADC decode (s) | 5.740 | 7.453 | 6.573 |
+| Matched-filter wall time (s) | — | 155.236 | 149.265 |
+| Matched-filter CPU time (s) | — | — | 147.671 |
+| 3/5/7 RMS catalog (s) | — | 33.486 | 30.957 |
+| Coincidences and time shifts (s) | — | 2.200 | 2.237 |
+| Decoded spool write and fetch (s) | — | — | 88.910 |
+| ROOT serialization incl. snippet selection (s) | 3.464 | 14.783 | 4.075 |
+| ROOT baseline and extension validation (s) | 3.456 | 6.241 | 4.909 |
+| Extension from existing baseline (s) | — | 425.400 | 381.173 |
+| Reconstruction from staged RAW (s) | 329.924 | 755.324 | 711.096 |
+| End-to-end incl. staging and checksum (s) | 435.381 | 860.781 | 816.553 |
+| Total CPU time (s) | 292.704 | 657.993 | 573.284 |
+| Peak RSS (MiB) | 722.324 | 928.973 | 734.668 |
+| ROOT file (bytes) | 156,578,030 | 1,549,891,423 | 186,661,414 |
+| Retained snippets | 0 | 721,884 | 6,592 |
+| Retained ADC time samples | 0 | 157,842,249 | 1,351,784 |
+| Fraction of received ADC samples (%) | 0.000 | 15.053 | 0.129 |
+
+The initial benchmark did not instrument matched-filter CPU separately.
+The optimized extension saved 44.228 s of extension wall time and 109.776 s of RAW read/unpack time.
+The complete v3.2 file shrank by 87.96% and is 19.21% larger than v3.1.
+
+| Compressed basket bytes by extension object | Initial v3.2 | Optimized v3.2 |
+| --- | ---: | ---: |
+| `threshold` | 15,412,125 | 14,104,795 |
+| `matched` | 0 | 0 |
+| `tags` | 4,076,207 | 4,076,207 |
+| `coincidences` | 43,195 | 43,195 |
+| `cross_method` | 0 | 0 |
+| `accidentals` | 692 | 692 |
+| `snippets` | 7,999,387 | 75,774 |
+| `adc` | 1,364,317,619 | 11,656,725 |
+| Noise PSD and kernel trees | 87,374 | 87,374 |
+| Extension overhead and metadata | 1,376,794 | 38,622 |
+| Preserved v3.1 baseline file | 156,578,030 | 156,578,030 |
+
+The optimized ROOT holds 1,351,784 received time indices across the six
+original ADC channels. The 88.910 s spool overhead includes 14.332 s of
+writes and 74.578 s of sparse reads. The reduced MIDAS processing and
+waveform compression saved 44.228 s net from staged RAW. Faster scratch
+or a bounded candidate-aware spool could reduce the remaining I/O. Any
+bounded design must account for threshold episodes that extend across
+events and waveform selections that depend on the finalized coincidence
+catalog. ROOT validation timings above exclude the separate regression
+audit against the initial prototype and original ADC banks.
+
+| Mode | 3 RMS episodes | 5 RMS episodes | 7 RMS episodes | Matched candidates |
+| --- | ---: | ---: | ---: | ---: |
+| TM010 | 318,061 | 23 | 1 | 0 |
+| TM011 | 221,401 | 0 | 0 | 0 |
+| TM012 | 314,199 | 1 | 0 | 0 |
+
+The default 2 µs coincidence window kept 6,679 two-mode and 18 three-mode
+threshold tuples. Matched-only and mixed-method counts stayed at zero.
+The eight exploratory shifts and their counts were preserved and do not
+establish discovery significance.
+
+The elevated-rate six-event pilot exercised all matched-candidate
+parameters even though the default full-run filter produced no triggers.
+Its 4,035 matched rows, 4,957 threshold rows, 109 coincidence tuples
+and 171 cross-method associations matched the original pilot exactly.
+The optimized pilot retained 3,575 intervals and 769,483 samples. It
+wrote 62,840,910 bytes versus 69,611,888 bytes initially. The regression
+check independently compared all retained pilot samples to MIDAS.
+
+Run the optimized reconstruction and the independent audit in scratch:
+
+```sh
+python examples/reconstruct_iq_v32.py run01429.mid.gz local31.root optimized32.root \
+  config/root_v32_run01429.json --raw-adler32 e1fdf17f
+python examples/validate_iq_v32_retention.py initial32.root optimized32.root \
+  --source run01429.mid.gz
+```
+
+The optimized output on `ui.cloudcnaf` is
+`/tmp/flash-v32-results/full-optimized32.root`. The reference outputs
+`full31.root` and `full32.root` are in the same scratch directory.
+
+The independent full-run audit confirmed all 67 v3.1 datasets and every
+scientific field of the threshold, matched, tag, coincidence, cross-method
+and accidental catalogs byte for byte against the initial prototype.
+The noise PSD, filter kernels and model provenance were also identical.
+There were 840,421 threshold rows with the missing-snippet sentinel.
+Every one of the 1,351,784 retained sample times matched all six original
+MIDAS ADC words. All 12 targeted tests passed, including the existing
+injection suite, retention cases and decoded-spool readback.

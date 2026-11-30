@@ -222,7 +222,7 @@ def snippets_from_spool(spool, intervals, profile):
         spool.seek(lo * 12)
         words = np.fromfile(spool, dtype=np.int16, count=(hi-lo)*6)
         if size + len(words) > 6 * 262144 and pending:
-            # Time concatenation and ROOT writes separately from disk fetch.
+            # Exclude batch construction and ROOT writes from fetch timing.
             profile["spool_fetch_s"] += time.perf_counter()-started
             yield np.concatenate(pending).reshape(-1, 6).T
             started = time.perf_counter()
@@ -353,7 +353,7 @@ def main():
                             "serialization_s", "baseline_copy_s", "validation_s", "filter_cpu_s",
                             "spool_write_s", "spool_fetch_s"), 0.)
     with tempfile.TemporaryDirectory(dir=args.output.parent) as directory:
-        with open(Path(directory)/"adc.tmp", "w+b") as scratch:
+        with tempfile.TemporaryFile(dir=directory) as scratch:
             spool = scratch if args.retain and not args.replay_snippets else None
             decoded = (spool_blocks(blocks(args.source, timing, meta, profile), spool, profile)
                        if spool is not None else None)
