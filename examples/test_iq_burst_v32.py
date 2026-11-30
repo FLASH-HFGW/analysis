@@ -1,6 +1,7 @@
 """Deterministic and colored-noise validation for the experimental extension."""
 from argparse import Namespace
 import json
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -8,7 +9,8 @@ import numpy as np
 from scipy.signal import lfilter
 
 from iq_burst_filter import Episodes, ImpulseFilter, MODES, coincidences
-from reconstruct_iq_v32 import scan, snippets
+from read_iq_burst_v32 import read_snippet
+from reconstruct_iq_v32 import scan, snippets, snippets_from_spool, spool_blocks
 
 
 class BurstTest(unittest.TestCase):
@@ -92,9 +94,36 @@ class BurstTest(unittest.TestCase):
         self.assertIn((0, 2, 3, 10), rows)
         self.assertNotIn((1, 2, 3, 12), rows)
         intervals, refs = snippets([(0, 0, 3, 8, 10, 8, 5.), (0, 0, 5, 8, 9, 8, 5.)],
-                                  [(0, 1, 10)], {0: (0, 20)}, 3, 6)
+                                  [(0, 1, 10)], {0: (0, 20)}, 3, 6, ("matched", "all-threshold"))
         self.assertEqual(intervals, [(0, 5, 17)])
         self.assertEqual(refs, [[0, 0], [0]])
+
+    def test_selective_retention(self):
+        threshold = [(0, mode, cut, pos, pos+1, pos, 9.)
+                     for mode, cut, pos in ((0, 3, 10), (0, 5, 20), (1, 7, 21),
+                                            (0, 3, 40), (1, 3, 41), (2, 3, 42),
+                                            (0, 3, 70))]
+        matched = [(0, 2, 69)]
+        tags = [(0, 0, 40, 0, 3), (0, 1, 41, 0, 4), (0, 2, 42, 0, 5),
+                (0, 0, 70, 0, 6), (0, 2, 69, 1, 0)]
+        rows = [(0, 0, 1, 2, 2), (0, 3, 4, -1, 1)]
+        intervals, refs = snippets(threshold, matched, {0: (0, 90)}, 2, 2,
+                                   tags=tags, coincidences=rows)
+        self.assertEqual(intervals, [(0, 18, 24), (0, 38, 45), (0, 67, 72)])
+        self.assertEqual(refs, [[-1, 0, 0, 1, 1, 1, -1], [2]])
+        self.assertEqual(snippets(threshold, matched, {0: (0, 90)}, 2, 2, ()),
+                         ([], [[-1]*7, [-1]]))
+        self.assertIsNone(read_snippet(None, -1, "TM010"))
+
+    def test_decoded_spool_crosses_event_boundaries(self):
+        raw = np.arange(120, dtype=np.int16).reshape(6, 20)
+        stream = [(0, 0, raw[:, :10]), (0, 10, raw[:, 10:])]
+        profile = dict(spool_write_s=0., spool_fetch_s=0.)
+        with tempfile.TemporaryFile() as spool:
+            self.assertEqual(len(list(spool_blocks(stream, spool, profile))), 2)
+            batches = list(snippets_from_spool(spool, [(0, 8, 12), (0, 15, 18)], profile))
+        np.testing.assert_array_equal(np.concatenate(batches, axis=1),
+                                      raw[:, [8, 9, 10, 11, 15, 16, 17]])
 
 
 if __name__ == "__main__":

@@ -194,3 +194,22 @@ The validated scratch file on `ui.cloudcnaf` is
 `/tmp/flash-v32-results/full31.root`. The test command
 `python -m unittest discover -s examples -p 'test_iq*_v3*.py'`
 passed 10 tests.
+
+## Second iteration: selective retention and shared decoding
+
+The optimized reconstruction starts from the same local v3.1 replay of
+the verified 9,310,514,217-byte Run 01429 input, Adler-32 `e1fdf17f`.
+It derives all threshold, matched and coincidence catalogs before
+selecting waveforms. The default union consists of matched candidates,
+5/7 RMS episodes and members of all-threshold two- or three-mode tuples.
+A missing waveform reference is explicitly recorded as `-1`.
+
+The baseline still requires one MIDAS pass. The initial extension used
+two additional passes. The optimized extension uses one additional pass
+and writes the decoded words needed for sparse waveform extraction to
+temporary scratch, at a peak spool size of 12,582,912,000 bytes for
+this run. Catalog semantics, ROOT ZSTD level 4 and the filter are
+identical to the initial benchmark. The same local runtime and
+single-thread limits were used. End-to-end totals use the same measured
+baseline, staging and checksum times as the initial report. The
+full-run measurements remain single observations on a shared host.

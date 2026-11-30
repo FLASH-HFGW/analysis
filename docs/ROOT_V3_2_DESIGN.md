@@ -1,6 +1,6 @@
 # Experimental ROOT v3.2 burst extension
 
-The experimental entry point is `examples/reconstruct_iq_v32.py`. It copies a locally reconstructed v3.1 ROOT product into a new file and adds `BurstV32` trees under ZSTD level 4. The copy preserves the v3.1 manifest and logical reader. The extension reopens staged MIDAS for the burst scan and again for waveform extraction. The output becomes visible after dataset comparison and row-count validation. Use a dedicated scratch directory and a v3.1 baseline reconstructed from the same verified staged byte stream. The supplied Adler-32 is recorded as provenance. Verify it independently before running.
+The experimental entry point is `examples/reconstruct_iq_v32.py`. It copies a locally reconstructed v3.1 ROOT product into a new file and adds `BurstV32` trees under ZSTD level 4. The copy preserves the v3.1 manifest and logical reader. The extension decodes staged MIDAS once for both the burst scan and waveform extraction. A private temporary spool is removed when reconstruction exits. The output becomes visible after dataset comparison and row-count validation. Use a dedicated scratch directory and a v3.1 baseline reconstructed from the same verified staged byte stream. The supplied Adler-32 is recorded as provenance. Verify it independently before running.
 
 ## Threshold events
 
@@ -22,7 +22,7 @@ Use `iq_products.open_product` for unchanged v3.1 datasets. Open the same file w
 
 | ROOT object under BurstV32 | Content |
 | --- | --- |
-| `schema` | JSON with numerical ADC scales, I/Q convention, run parameters and RAW checksum |
+| `schema` | JSON with ADC scales, I/Q convention, run parameters, RAW checksum, retention rules, missing reference sentinel and waveform source |
 | `threshold` | Segment, mode, RMS multiplier, start, exclusive stop, peak, voltage and snippet row |
 | `matched` | Segment, mode, estimated arrival index, complex RMS statistic, amplitude components, phase, consistency residual and snippet row |
 | `noise/<segment>/<mode>` | Template coordinates, training range, two-sided PSD in FFT order, kernel, PSD floor and predicted complex RMS |
@@ -32,6 +32,40 @@ Use `iq_products.open_product` for unchanged v3.1 datasets. Open the same file w
 | `cross_method` | Same-mode threshold-to-matched associations with signed matched minus threshold lag |
 | `accidentals` | Within-segment shifted tuple counts by trial, multiplicity and method composition (0 threshold, 1 matched, 2 mixed) |
 
-Mode indices 0–2 denote TM010, TM011 and TM012. A matched row identifies its template and noise model through its segment and mode. `examples/read_iq_burst_v32.py` exposes `read_snippet(file, id, mode)` for reconstructing complex ADC volts and received indices. Snippets are clipped at continuity boundaries and merged across thresholds and modes. Each retained time sample costs 12 uncompressed ADC bytes plus interval metadata. The default request is 16 µs before and 24 µs after the peak or estimated onset, with extension to the end of a threshold episode if needed.
+Mode indices 0–2 denote TM010, TM011 and TM012. A matched row identifies its template and noise model through its segment and mode. `examples/read_iq_burst_v32.py` exposes `read_snippet(file, id, mode)` for reconstructing complex ADC volts and received indices.
+
+## Selective waveform retention
+
+The default union is every matched-filter candidate, every 5 or 7 RMS
+episode, and each threshold candidate participating in an all-threshold
+two- or three-mode coincidence. Mixed-method tuples retain their matched
+members through the matched rule. Isolated 3 RMS episodes remain in the
+catalog with `snippet=-1`. The reader returns `None` for that sentinel
+and raises `IndexError` for other invalid snippet IDs. A candidate without
+retention eligibility keeps the sentinel even if a nearby retained waveform
+overlaps its timestamp. Every retained candidate points to exactly one
+merged interval.
+
+Use `--retain matched high-threshold threshold-coincidences` to select the
+default rules explicitly. Any subset is valid, and an empty `--retain`
+disables waveforms. `--retain matched all-threshold` reproduces the
+original retention policy. The schema records the rules and sentinel.
+Intervals are clipped at continuity boundaries and merged across
+thresholds and modes. Each retained time sample costs 12 uncompressed ADC
+bytes plus interval metadata. The default request is 16 µs before and
+24 µs after the peak or estimated onset, with extension to the end of a
+threshold episode if needed.
+
+The burst scan writes six interleaved native int16 channels to private
+scratch in received-sample order as it consumes each decoded event.
+After finalizing the unchanged catalogs and coincidences, it fetches
+only the selected merged ranges at byte offset `12 * received_index`.
+The spool stores 12 bytes per received sample and needs approximately
+12.58 GB of temporary disk for Run 01429. It preserves event-sized
+filtering and never supplies context across a discontinuity. The
+optional `--replay-snippets` path trades the spool for another read of
+MIDAS. The baseline reconstruction still needs its own pass because the
+burst scan uses the finalized v3.1 population statistics and timing inventory.
+
 
 The coincidence input uses 3 RMS peaks to avoid replicated detections at nested thresholds. The higher tiers are available in the threshold tree. A tuple passes when its maximum time minus its minimum fits the configured sample window (10 samples at the default 2 µs). Pairs within triples appear in the pair catalog. For an exploratory accidental estimate, each mode's tags are shifted together by a mode- and trial-dependent offset in 50 ms received-time strata, retaining local rates and same-mode cross-method dependence. Eight shifts are diagnostic. Fast common disturbances, stratum-edge effects and inter-mode correlations require further validation before interpreting a background or excess.

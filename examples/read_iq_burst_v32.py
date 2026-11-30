@@ -5,7 +5,9 @@ import numpy as np
 
 
 def read_snippet(file, snippet_id, mode):
-    """Return segment, received indices and complex ADC volts from an open ROOT file."""
+    """Return (segment, indices, complex ADC volts), or None for a missing snippet."""
+    if snippet_id == -1:
+        return None
     burst = file["BurstV32"]
     schema = json.loads(str(burst["schema"]))
     table = burst["snippets"]

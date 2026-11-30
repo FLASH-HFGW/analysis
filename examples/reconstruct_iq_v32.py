@@ -15,6 +15,10 @@ from analyze_midas_iq_v3 import decode
 from iq_burst_filter import Episodes, ImpulseFilter, MODES, coincidences
 from iq_root import assert_equal_datasets, load_root
 
+NO_SNIPPET = -1
+RETENTION = ("matched", "high-threshold", "threshold-coincidences")
+RETENTION_CHOICES = (*RETENTION, "all-threshold")
+
 
 def blocks(source, timing, metadata, profile):
     from midas.file_reader import MidasFile
@@ -65,7 +69,7 @@ def segment_bounds(timing):
             for rows in [list(group)]}
 
 
-def scan(source, timing, meta, stats, config, fs, args, profile):
+def scan(source, timing, meta, stats, config, fs, args, profile, decoded=None):
     pairs = json.loads(meta["pairs_json"])
     scale = np.array(json.loads(meta["bor_settings_json"])["Channel_range_mV"]) * (0.002 / 65535)
     detectors = [Episodes(stats[m]["ac_rms_V"]) for m in MODES]
@@ -78,17 +82,20 @@ def scan(source, timing, meta, stats, config, fs, args, profile):
         mean = complex(stats[mode]["mean_I_V"], -stats[mode]["mean_Qhardware_V"])
         return (words[i] * scale[i] - 1j * words[q] * scale[q] - mean).astype(np.complex64)
 
-    for segment, seq in groupby(blocks(source, timing, meta, profile), key=lambda row: row[0]):
+    stream = blocks(source, timing, meta, profile) if decoded is None else decoded
+    for segment, seq in groupby(stream, key=lambda row: row[0]):
         _, start, current = next(seq)
         previous = current[:, :0]
         first_index = start
         training = current.shape[1] // 2
         for mode in MODES:
             begin = time.perf_counter()
+            cpu = time.process_time()
             model = ImpulseFilter(voltage(current[:, :training], mode), fs, *config[mode])
             filters[mode] = model
             diagnostics[segment, mode] = (first_index, training, model)
             profile["filter_s"] += time.perf_counter() - begin
+            profile["filter_cpu_s"] = profile.get("filter_cpu_s", 0.) + time.process_time() - cpu
         halo = max(f.radius for f in filters.values()) + distance + 1
         if training < halo:
             raise ValueError("digitizer block shorter than filter halo")
@@ -100,6 +107,7 @@ def scan(source, timing, meta, stats, config, fs, args, profile):
                 detectors[mode_index].feed(abs(z), start, segment)
                 profile["threshold_s"] += time.perf_counter() - begin
                 begin = time.perf_counter()
+                cpu = time.process_time()
                 joined = np.concatenate((voltage(previous, mode), z, voltage(following, mode)))
                 left = previous.shape[1]
                 lo = max(left, halo, first_index + training - start + left + halo)
@@ -110,6 +118,7 @@ def scan(source, timing, meta, stats, config, fs, args, profile):
                         matched.append((segment, mode_index, start + index-left, snr,
                                         amplitude.real, amplitude.imag, np.angle(amplitude), residual))
                 profile["filter_s"] += time.perf_counter() - begin
+                profile["filter_cpu_s"] += time.process_time() - cpu
 
         for _, next_start, following in seq:
             if next_start != start + current.shape[1] or following.shape[1] < halo:
@@ -166,11 +175,20 @@ def associations(threshold, matched, width, bounds, fs):
     return tags, rows, background, cross
 
 
-def snippets(threshold, matched, bounds, pre, post):
-    requested = [(seg, peak, hi, 0, i) for i,(seg, _, _, _, hi, peak, _) in enumerate(threshold)]
-    requested += [(seg, peak, peak+1, 1, i) for i,(seg, _, peak, *_) in enumerate(matched)]
+def snippets(threshold, matched, bounds, pre, post, retention=RETENTION, tags=(), coincidences=()):
+    retained = set()
+    if "threshold-coincidences" in retention:
+        for _, first, second, third, _ in coincidences:
+            members = [tags[index] for index in (first, second, third) if index >= 0]
+            if all(tag[3] == 0 for tag in members):
+                retained.update(tag[4] for tag in members)
+    requested = [(seg, peak, hi, 0, i) for i, (seg, _, cut, _, hi, peak, _) in enumerate(threshold)
+                 if i in retained or "all-threshold" in retention
+                 or ("high-threshold" in retention and cut >= 5)]
+    if "matched" in retention:
+        requested.extend((seg, peak, peak+1, 1, i) for i, (seg, _, peak, *_) in enumerate(matched))
     intervals = []
-    references = [[-1]*len(threshold), [-1]*len(matched)]
+    references = [[NO_SNIPPET]*len(threshold), [NO_SNIPPET]*len(matched)]
     intervals_requested = [(seg, max(bounds[seg][0], peak-pre),
                             min(bounds[seg][1], max(hi, peak+post+1)), method, i)
                            for seg, peak, hi, method, i in requested]
@@ -184,7 +202,41 @@ def snippets(threshold, matched, bounds, pre, post):
     return intervals, references
 
 
-def write_extension(path, source, timing, meta, scale, models, args, catalogs, profile):
+def spool_blocks(stream, spool, profile):
+    """Cache native decoded words once and forward unchanged event-sized blocks."""
+    for segment, start, words in stream:
+        begin = time.perf_counter()
+        if spool.tell() != start * 12:
+            raise ValueError("decoded ADC spool is out of received-sample order")
+        np.ascontiguousarray(words.T).tofile(spool)
+        profile["spool_write_s"] += time.perf_counter()-begin
+        yield segment, start, words
+
+
+def snippets_from_spool(spool, intervals, profile):
+    """Fetch only merged intervals, batching adjacent requests for ROOT."""
+    pending = []
+    size = 0
+    for _, lo, hi in intervals:
+        started = time.perf_counter()
+        spool.seek(lo * 12)
+        words = np.fromfile(spool, dtype=np.int16, count=(hi-lo)*6)
+        if size + len(words) > 6 * 262144 and pending:
+            # Time concatenation and ROOT writes separately from disk fetch.
+            profile["spool_fetch_s"] += time.perf_counter()-started
+            yield np.concatenate(pending).reshape(-1, 6).T
+            started = time.perf_counter()
+            pending, size = [], 0
+        if len(words) != (hi-lo)*6:
+            raise ValueError("incomplete decoded ADC spool")
+        pending.append(words)
+        size += len(words)
+        profile["spool_fetch_s"] += time.perf_counter()-started
+    if pending:
+        yield np.concatenate(pending).reshape(-1, 6).T
+
+
+def write_extension(path, source, timing, meta, scale, models, args, catalogs, profile, spool=None):
     import uproot
 
     threshold, matched, diagnostics, tags, coinc, background, cross, intervals, refs = catalogs
@@ -230,10 +282,17 @@ def write_extension(path, source, timing, meta, scale, models, args, catalogs, p
             iq_convention=meta["iq_convention"], scale_v_per_count=scale.tolist(),
             channel_pairs=json.loads(meta["pairs_json"]), timing="received sample ordinal",
             raw_adler32=args.raw_adler32, trigger=args.trigger, dead_us=args.dead_us,
-            pre_us=args.pre_us, post_us=args.post_us, coincidence_us=args.coincidence_us))
+            pre_us=args.pre_us, post_us=args.post_us, coincidence_us=args.coincidence_us,
+            retention=list(getattr(args, "retain", RETENTION)), missing_snippet=NO_SNIPPET,
+            waveform_source="decoded scratch spool" if spool is not None else "MIDAS replay"))
         tree = burst.mktree("adc", {f"ch{i}": np.dtype("int16") for i in range(6)})
         profile["serialization_s"] += time.perf_counter()-begin
-        if intervals:
+        if spool is not None:
+            for words in snippets_from_spool(spool, intervals, profile):
+                begin = time.perf_counter()
+                tree.extend({f"ch{i}": words[i] for i in range(6)})
+                profile["snippet_write_s"] += time.perf_counter()-begin
+        elif intervals:
             starts = np.array([lo for _, lo, _ in intervals])
             ends = np.array([hi for _, _, hi in intervals])
             for _, start, words in blocks(source, timing, meta, profile):
@@ -259,6 +318,10 @@ def main():
     for name, default in (("trigger", 6), ("dead-us", 8), ("pre-us", 16),
                           ("post-us", 24), ("coincidence-us", 2)):
         p.add_argument("--"+name, type=float, default=default)
+    p.add_argument("--retain", nargs="*", choices=RETENTION_CHOICES, default=RETENTION,
+                   help="waveform rules, or pass without values to omit all waveforms")
+    p.add_argument("--replay-snippets", action="store_true",
+                   help="reread MIDAS for waveforms instead of using decoded scratch space")
     args = p.parse_args()
     numeric = np.array([args.trigger, args.dead_us, args.pre_us, args.post_us, args.coincidence_us])
     if args.output.exists() or not np.all(np.isfinite(numeric) & (numeric > 0)):
@@ -287,44 +350,49 @@ def main():
         raise ValueError("template center differs from BOR nominal coordinate")
     profile = dict.fromkeys(("raw_read_s", "decode_s", "threshold_s", "filter_s",
                             "coincidence_s", "snippet_plan_s", "snippet_write_s",
-                            "serialization_s", "baseline_copy_s", "validation_s"), 0.)
-    threshold, matched, diagnostic, scale = scan(args.source, timing, meta, stats, models, fs, args, profile)
-    bounds = segment_bounds(timing)
-    started = time.perf_counter()
-    tags, coinc, bg, cross = associations(threshold, matched, round(args.coincidence_us * 1e-6 * fs), bounds, fs)
-    profile["coincidence_s"] = time.perf_counter() - started
-    started = time.perf_counter()
-    intervals, refs = snippets(threshold, matched, bounds, round(args.pre_us*1e-6*fs),
-                               round(args.post_us*1e-6*fs))
-    if sum(hi-lo for _, lo, hi in intervals) >= sum(hi-lo for lo, hi in bounds.values()):
-        raise ValueError("waveform requests cover the entire acquisition")
-    profile["snippet_plan_s"] = time.perf_counter() - started
+                            "serialization_s", "baseline_copy_s", "validation_s", "filter_cpu_s",
+                            "spool_write_s", "spool_fetch_s"), 0.)
     with tempfile.TemporaryDirectory(dir=args.output.parent) as directory:
-        path = Path(directory)/args.output.name
-        started = time.perf_counter()
-        shutil.copyfile(args.baseline, path)
-        profile["baseline_copy_s"] = time.perf_counter() - started
-        counts = write_extension(path, args.source, timing, meta, scale, models, args,
-                                 (threshold, matched, diagnostic, tags, coinc, bg, cross, intervals, refs), profile)
-        started = time.perf_counter()
-        with uproot.open(args.baseline) as first, uproot.open(path) as second:
-            original, product = load_root(first), load_root(second)
-            if str(first["__iq_schema__"]) != str(second["__iq_schema__"]):
-                raise ValueError("baseline ROOT manifest changed")
-            datasets = assert_equal_datasets(original, product,
-                                            (p for p, obj in original.objects.items() if "dtype" in obj))
-            sizes = {}
-            for name, count in counts.items():
-                tree = second["BurstV32/"+name]
-                if tree.num_entries != count:
-                    raise ValueError(f"extension row count differs at {name}")
-                sizes[name] = int(tree.compressed_bytes)
-        after = args.source.stat()
-        if (identity.st_ino, identity.st_size, identity.st_mtime_ns) != (
-                after.st_ino, after.st_size, after.st_mtime_ns):
-            raise ValueError("RAW changed during reconstruction")
-        os.link(path, args.output)
-        profile["validation_s"] = time.perf_counter() - started
+        with open(Path(directory)/"adc.tmp", "w+b") as scratch:
+            spool = scratch if args.retain and not args.replay_snippets else None
+            decoded = (spool_blocks(blocks(args.source, timing, meta, profile), spool, profile)
+                       if spool is not None else None)
+            threshold, matched, diagnostic, scale = scan(args.source, timing, meta, stats, models, fs, args, profile, decoded=decoded)
+            bounds = segment_bounds(timing)
+            started = time.perf_counter()
+            tags, coinc, bg, cross = associations(threshold, matched, round(args.coincidence_us * 1e-6 * fs), bounds, fs)
+            profile["coincidence_s"] = time.perf_counter() - started
+            started = time.perf_counter()
+            intervals, refs = snippets(threshold, matched, bounds, round(args.pre_us*1e-6*fs),
+                                       round(args.post_us*1e-6*fs), args.retain, tags, coinc)
+            if sum(hi-lo for _, lo, hi in intervals) >= sum(hi-lo for lo, hi in bounds.values()):
+                raise ValueError("waveform requests cover the entire acquisition")
+            profile["snippet_plan_s"] = time.perf_counter() - started
+            path = Path(directory)/args.output.name
+            started = time.perf_counter()
+            shutil.copyfile(args.baseline, path)
+            profile["baseline_copy_s"] = time.perf_counter() - started
+            counts = write_extension(path, args.source, timing, meta, scale, models, args,
+                                     (threshold, matched, diagnostic, tags, coinc, bg, cross, intervals, refs), profile, spool=spool)
+            started = time.perf_counter()
+            with uproot.open(args.baseline) as first, uproot.open(path) as second:
+                original, product = load_root(first), load_root(second)
+                if str(first["__iq_schema__"]) != str(second["__iq_schema__"]):
+                    raise ValueError("baseline ROOT manifest changed")
+                datasets = assert_equal_datasets(original, product,
+                                                (p for p, obj in original.objects.items() if "dtype" in obj))
+                sizes = {}
+                for name, count in counts.items():
+                    tree = second["BurstV32/"+name]
+                    if tree.num_entries != count:
+                        raise ValueError(f"extension row count differs at {name}")
+                    sizes[name] = int(tree.compressed_bytes)
+            after = args.source.stat()
+            if (identity.st_ino, identity.st_size, identity.st_mtime_ns) != (
+                    after.st_ino, after.st_size, after.st_mtime_ns):
+                raise ValueError("RAW changed during reconstruction")
+            os.link(path, args.output)
+            profile["validation_s"] = time.perf_counter() - started
     print(json.dumps(dict(profile, extension_wall_s=time.perf_counter()-wall,
                           extension_cpu_s=time.process_time()-cpu,
                           extension_rss_kib=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,

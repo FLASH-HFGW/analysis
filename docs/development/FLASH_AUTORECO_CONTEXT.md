@@ -249,3 +249,9 @@ outside the scheduler. Run 01429 is the initial reference. The v3.2 writer consu
 a verified staged RAW file and a local v3.1 replay, writing only to scratch. See
 [design and reader schema](../ROOT_V3_2_DESIGN.md) and
 [Run 01429 benchmark](../ROOT_V3_2_BENCHMARK.md).
+
+The second v3.2 iteration preserves all candidate records and retains
+waveforms for matched triggers, high-threshold episodes and threshold-only
+coincidences by default. It shares decoded MIDAS blocks between burst
+processing and waveform extraction through private scratch. The baseline
+replay and production scheduler remain independent of this experimental path.
