@@ -8,7 +8,7 @@ import unittest
 import numpy as np
 
 from iq_burst_filter import MODES, ImpulseFilter
-from iq_noise_warm import VERSION, digest, discover_predecessor, load_predecessor
+from iq_noise_warm import VERSION, digest, discover_predecessor, fingerprint, load_predecessor
 from reconstruct_iq_v32 import scan
 from reconstruct_iq_v32_single import DeferredADC
 
@@ -66,6 +66,25 @@ class SinglePassTest(unittest.TestCase):
             accepted, info = discover_predecessor(Path(directory), 11, state, templates)
             self.assertFalse(accepted)
             self.assertEqual(info["rejected_predecessors"][0]["file"], rejected.name)
+
+    def test_non_twpa_path_requires_recorded_fet_settings(self):
+        templates = {m: [1.25e6, 2e-6] for m in MODES}
+        coordinates = {"modes": {m: {"center_digital_IQ_hz": 1.25e6} for m in MODES}}
+        meta = dict(midas_layout="SPE", channels_present=6, fs_hz=5e6,
+                    iq_convention="I-iQhardware", pairs_json="{}")
+        required = ("freq RS", "freq Teled Ch1", "freq Teled Ch2",
+                    "freq Pump", "power Pump", "onoff Pump", "Ref Oscill Pump")
+        odb = {"Equipment": {
+            "NetBox": {"Settings": {"Channel_range_mV": [2000]*6, "Channels_enabled": 63}},
+            "LocalOscill": {"Variables": dict.fromkeys(required, 1)},
+            "CryoSwitch": {"Variables": dict.fromkeys(("RT1_status", "CR1_status", "CR2_status"), 1)},
+            "SA": {"Variables": {"Input_Atten": 0}},
+        }, "Experiment": {"Run Parameters": {"With_LO": True, "With_TWPA": False}}}
+        with self.assertRaisesRegex(ValueError, "no recorded FET"):
+            fingerprint(meta, odb, coordinates, templates)
+        odb["Equipment"]["FET"] = {"Variables": {"Enabled": True}}
+        result = fingerprint(meta, odb, coordinates, templates)
+        self.assertEqual(result["optional_settings"], {"FET/Variables/Enabled": True})
 
     def test_warm_starts_before_local_training_and_resets_at_gap(self):
         rng = np.random.default_rng(42)

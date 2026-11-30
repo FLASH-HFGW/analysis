@@ -266,3 +266,8 @@ catalog processing. A reference can still be supplied for dataset
 comparison. The producer preserves the archived sample-rate scalar
 type through Welch normalization. Passing the numerically equal JSON
 rate can change float32 PSD rounding.
+
+A non-TWPA configuration without recorded FET settings is ineligible
+for inheritance. The TWPA comparison uses the recorded path switch,
+enabled state and pump settings and records any separate FET settings
+that are available.

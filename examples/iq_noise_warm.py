@@ -43,10 +43,12 @@ def fingerprint(meta, odb, coordinates, models):
     for name, section in eq.items():
         for group in ("Settings", "Variables"):
             for key, value in cleaned(section.get(group, {})).items():
-                if any(term in key.lower() for term in ("gain", "filter", "fet")):
+                if "fet" in name.lower() or any(term in key.lower() for term in ("gain", "filter", "fet")):
                     optional[f"{name}/{group}/{key}"] = value
     optional.update({k:v for k,v in cleaned(params).items()
                      if any(term in k.lower() for term in ("gain", "filter", "fet"))})
+    if not params["With_TWPA"] and not any("fet" in k.lower() for k in optional):
+        raise ValueError("active non-TWPA chain has no recorded FET configuration")
     return dict(layout=meta["midas_layout"], channels=int(meta["channels_present"]),
                 fs_hz=float(meta["fs_hz"]), iq=meta["iq_convention"],
                 pairs=json.loads(meta["pairs_json"]), centers=centers,
