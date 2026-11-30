@@ -248,3 +248,21 @@ inherited fixed PSD, and inherited PSD followed by causal mean-Welch
 updates. It uses the same estimator in all arms and guards
 evaluation away from adjacent training. Adaptive operation remains
 outside the normal reconstruction path.
+
+For isolated repeat processing, supply the already verified file checksum
+and a native v3.1 certificate for that same acquisition:
+
+```sh
+python examples/reconstruct_iq_v32_single.py run01430.mid.gz run01430-test.root run01430.json \
+  --reference run01430_iq_v3.1.root --certify-reference --raw-adler32 4132e66e \
+  --export-noise run01430-noise.json
+python examples/reconstruct_iq_v32_single.py run01431.mid.gz run01431-test.root run01431.json \
+  --reference run01431_iq_v3.1.root --certify-reference --raw-adler32 b6da8d79 \
+  --predecessor run01430-noise.json --export-noise run01431-noise.json
+```
+
+Omit `--certify-reference` to derive normalization before deferred
+catalog processing. A reference can still be supplied for dataset
+comparison. The producer preserves the archived sample-rate scalar
+type through Welch normalization. Passing the numerically equal JSON
+rate can change float32 PSD rounding.

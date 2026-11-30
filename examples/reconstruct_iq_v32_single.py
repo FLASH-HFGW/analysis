@@ -145,7 +145,9 @@ def certified_baseline(source, hdf, args, reference, models, profile, spool, inh
                 raise ValueError(f"reference certificate differs at {key}")
         for mode in MODES:
             for field in ("mean_I_V", "mean_Qhardware_V", "ac_rms_V"):
-                if file["statistics/"+mode].attrs[field] != stats[mode][field]:
+                current = np.asarray(file["statistics/"+mode].attrs[field], dtype="<f8")
+                certified = np.asarray(stats[mode][field], dtype="<f8")
+                if current.tobytes() != certified.tobytes():
                     raise ValueError(f"reference certificate differs for {mode}/{field}")
     return quality, catalog
 
@@ -306,6 +308,8 @@ def main():
                         or (coords and any(models[m][0] != coords["modes"][m]["center_digital_IQ_hz"]
                                            for m in MODES))):
                         raise ValueError("template configuration differs from acquisition")
+                    # Keep the archived scalar dtype through SciPy's float32 Welch normalization.
+                    fs = meta["fs_hz"]
                     if min(timing["samples"]) < max(pre,post)+CandidateSpool.tile:
                         raise ValueError("event block shorter than supported snippet padding")
                     deferred = dict(deferred_bytes=0, deferred_write_s=0., deferred_read_s=0.)

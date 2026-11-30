@@ -63,7 +63,7 @@ def main():
                                                     configuration["modes"])
             if not inherited:
                 raise ValueError(f"paired study requires compatible inheritance: {provenance}")
-    fs = float(meta["fs_hz"])
+    fs = meta["fs_hz"]
     pairs = json.loads(meta["pairs_json"])
     scale = np.array(json.loads(meta["bor_settings_json"])["Channel_range_mV"])*(.002/65535)
     templates = configuration["modes"]

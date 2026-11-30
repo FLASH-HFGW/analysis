@@ -1,4 +1,5 @@
 """Lossless single-pass staging and predecessor-model rejection tests."""
+from argparse import Namespace
 import json
 from pathlib import Path
 import tempfile
@@ -7,7 +8,8 @@ import unittest
 import numpy as np
 
 from iq_burst_filter import MODES, ImpulseFilter
-from iq_noise_warm import VERSION, digest, load_predecessor
+from iq_noise_warm import VERSION, digest, discover_predecessor, load_predecessor
+from reconstruct_iq_v32 import scan
 from reconstruct_iq_v32_single import DeferredADC
 
 
@@ -59,6 +61,38 @@ class SinglePassTest(unittest.TestCase):
             result, reason = load_predecessor(path, 11, state, templates)
             self.assertFalse(result)
             self.assertIn("integrity", reason["rejection"])
+            rejected = Path(directory)/"run00010-noise.json"
+            path.rename(rejected)
+            accepted, info = discover_predecessor(Path(directory), 11, state, templates)
+            self.assertFalse(accepted)
+            self.assertEqual(info["rejected_predecessors"][0]["file"], rejected.name)
+
+    def test_warm_starts_before_local_training_and_resets_at_gap(self):
+        rng = np.random.default_rng(42)
+        fs, n = 5e6, 65536
+        templates = {m: [1.25e6, 2e-6] for m in MODES}
+        z = (rng.normal(size=n)+1j*rng.normal(size=n)).astype("complex64")*.005
+        model = ImpulseFilter(z, fs, *templates[MODES[0]])
+        data = np.rint(rng.normal(size=(2, 6, n))*100).astype(np.int16)
+        onset = 512
+        pulse = 7500*model.template
+        data[:, 0, onset:onset+len(pulse)] += pulse.real.astype(np.int16)
+        data[:, 1, onset:onset+len(pulse)] -= pulse.imag.astype(np.int16)
+        stream = [(0, 0, data[0]), (1, n, data[1])]
+        meta = dict(pairs_json=json.dumps({m: [2*i, 2*i+1] for i,m in enumerate(MODES)}),
+                    bor_settings_json=json.dumps({"Channel_range_mV": [2000]*6}))
+        stats = {m: dict(ac_rms_V=.009, mean_I_V=0, mean_Qhardware_V=0) for m in MODES}
+        profile = dict(threshold_s=0., filter_s=0.)
+        local = {}
+        _, found, applied, _ = scan(None, None, meta, stats, templates, fs,
+                                    Namespace(dead_us=8, trigger=30), profile, iter(stream),
+                                    inherited={m: model for m in MODES}, measured=local)
+        self.assertIn((0, 0, onset), [r[:3] for r in found])
+        self.assertTrue(all(r[0] == 0 for r in found))
+        self.assertIs(applied[0, MODES[0]][2], model)
+        self.assertEqual(applied[0, MODES[0]][1], 0)
+        self.assertEqual(local[0, MODES[0]][1], n//2)
+        self.assertIsNot(applied[1, MODES[0]][2], model)
 
 
 if __name__ == "__main__":
