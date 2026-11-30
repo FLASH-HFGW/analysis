@@ -12,7 +12,9 @@ import time
 import numpy as np
 
 from analyze_midas_iq_v3 import decode
+from iq_candidate_spool import CandidateSpool
 from iq_burst_filter import Episodes, ImpulseFilter, MODES, coincidences
+from iq_threshold_coincidences import threshold_coincidences
 from iq_root import assert_equal_datasets, load_root
 
 NO_SNIPPET = -1
@@ -69,7 +71,7 @@ def segment_bounds(timing):
             for rows in [list(group)]}
 
 
-def scan(source, timing, meta, stats, config, fs, args, profile, decoded=None):
+def scan(source, timing, meta, stats, config, fs, args, profile, decoded=None, candidate_spool=None):
     pairs = json.loads(meta["pairs_json"])
     scale = np.array(json.loads(meta["bor_settings_json"])["Channel_range_mV"]) * (0.002 / 65535)
     detectors = [Episodes(stats[m]["ac_rms_V"]) for m in MODES]
@@ -101,10 +103,14 @@ def scan(source, timing, meta, stats, config, fs, args, profile, decoded=None):
             raise ValueError("digitizer block shorter than filter halo")
 
         def process(following):
+            eligible = []
             for mode_index, mode in enumerate(MODES):
                 begin = time.perf_counter()
                 z = voltage(current, mode)
-                detectors[mode_index].feed(abs(z), start, segment)
+                amp = abs(z)
+                detectors[mode_index].feed(amp, start, segment)
+                if candidate_spool is not None:
+                    eligible.append(np.flatnonzero(amp > 3 * detectors[mode_index].rms))
                 profile["threshold_s"] += time.perf_counter() - begin
                 begin = time.perf_counter()
                 cpu = time.process_time()
@@ -112,6 +118,7 @@ def scan(source, timing, meta, stats, config, fs, args, profile, decoded=None):
                 left = previous.shape[1]
                 lo = max(left, halo, first_index + training - start + left + halo)
                 hi = min(left + len(z), len(joined) - halo)
+                matched_before = len(matched)
                 if lo < hi:
                     for index, snr, amplitude, residual in filters[mode].search(
                             joined, lo, hi, args.trigger, distance):
@@ -119,6 +126,11 @@ def scan(source, timing, meta, stats, config, fs, args, profile, decoded=None):
                                         amplitude.real, amplitude.imag, np.angle(amplitude), residual))
                 profile["filter_s"] += time.perf_counter() - begin
                 profile["filter_cpu_s"] += time.process_time() - cpu
+                if candidate_spool is not None:
+                    eligible.append(np.fromiter((row[2]-start for row in matched[matched_before:]),
+                                                dtype=np.int64))
+            if candidate_spool is not None:
+                candidate_spool.feed(segment, start, current, eligible)
 
         for _, next_start, following in seq:
             if next_start != start + current.shape[1] or following.shape[1] < halo:
@@ -128,6 +140,8 @@ def scan(source, timing, meta, stats, config, fs, args, profile, decoded=None):
             start, current = next_start, following
         process(current[:, :0])
 
+    if candidate_spool is not None:
+        candidate_spool.finish()
     threshold = [(row[0], mi, *row[1:]) for mi, detector in enumerate(detectors)
                  for row in detector.finish()]
     return threshold, matched, diagnostics, scale
@@ -236,7 +250,7 @@ def snippets_from_spool(spool, intervals, profile):
         yield np.concatenate(pending).reshape(-1, 6).T
 
 
-def write_extension(path, source, timing, meta, scale, models, args, catalogs, profile, spool=None):
+def write_extension(path, source, timing, meta, scale, models, args, catalogs, profile, spool=None, by_threshold=None):
     import uproot
 
     threshold, matched, diagnostics, tags, coinc, background, cross, intervals, refs = catalogs
@@ -266,6 +280,21 @@ def write_extension(path, source, timing, meta, scale, models, args, catalogs, p
             dtype = ["i8"]*ints + ["f8"]*floats + ["i8"]*(len(fields)-ints-floats)
             profile["serialization_s"] += extend(burst, name,
                                                  columns(rows, list(zip(fields, dtype))))
+        if by_threshold is not None:
+            parents, tuples, clusters, shifted = by_threshold
+            diagnostics_tables = (
+                ("threshold_parents", enumerate(parents), "candidate parent_3rms"),
+                ("threshold_coincidences", tuples,
+                 "segment window_us window_samples rms_multiple first second third span mode_mask pair_in_triple cluster"),
+                ("threshold_clusters", clusters, "segment window_us window_samples first_peak last_peak mode_mask threshold_mask"),
+                ("threshold_background", shifted,
+                 "segment window_us window_samples rms_multiple trial mode_mask count excluding_pairs_in_triples"),
+            )
+            for name, rows, fields in diagnostics_tables:
+                dtype = [(field, "f8" if field == "window_us" else "i8") for field in fields.split()]
+                rows = list(rows)
+                profile["serialization_s"] += extend(burst, name, columns(rows, dtype))
+                tables.append((name, rows, "", 0, 0))
         begin = time.perf_counter()
         for (segment, mode), (start, length, model) in diagnostics.items():
             if segment not in segments:
@@ -284,11 +313,13 @@ def write_extension(path, source, timing, meta, scale, models, args, catalogs, p
             raw_adler32=args.raw_adler32, trigger=args.trigger, dead_us=args.dead_us,
             pre_us=args.pre_us, post_us=args.post_us, coincidence_us=args.coincidence_us,
             retention=list(getattr(args, "retain", RETENTION)), missing_snippet=NO_SNIPPET,
-            waveform_source="decoded scratch spool" if spool is not None else "MIDAS replay"))
+            waveform_source=("candidate-adjacent decoded spool" if isinstance(spool, CandidateSpool)
+                             else "decoded scratch spool" if spool is not None else "MIDAS replay")))
         tree = burst.mktree("adc", {f"ch{i}": np.dtype("int16") for i in range(6)})
         profile["serialization_s"] += time.perf_counter()-begin
         if spool is not None:
-            for words in snippets_from_spool(spool, intervals, profile):
+            for words in (spool.fetch(intervals) if isinstance(spool, CandidateSpool)
+                          else snippets_from_spool(spool, intervals, profile)):
                 begin = time.perf_counter()
                 tree.extend({f"ch{i}": words[i] for i in range(6)})
                 profile["snippet_write_s"] += time.perf_counter()-begin
@@ -322,6 +353,7 @@ def main():
                    help="waveform rules, or pass without values to omit all waveforms")
     p.add_argument("--replay-snippets", action="store_true",
                    help="reread MIDAS for waveforms instead of using decoded scratch space")
+    p.add_argument("--full-spool", action="store_true", help="use the reference full decoded spool")
     args = p.parse_args()
     numeric = np.array([args.trigger, args.dead_us, args.pre_us, args.post_us, args.coincidence_us])
     if args.output.exists() or not np.all(np.isfinite(numeric) & (numeric > 0)):
@@ -355,12 +387,21 @@ def main():
     with tempfile.TemporaryDirectory(dir=args.output.parent) as directory:
         with tempfile.TemporaryFile(dir=directory) as scratch:
             spool = scratch if args.retain and not args.replay_snippets else None
+            pre, post = round(args.pre_us*1e-6*fs), round(args.post_us*1e-6*fs)
+            use_tiles = (spool is not None and not args.full_spool and len(timing)
+                         and max(pre, post)+CandidateSpool.tile <= min(timing["samples"]))
+            candidate_spool = CandidateSpool(spool, pre, post, profile) if use_tiles else None
             decoded = (spool_blocks(blocks(args.source, timing, meta, profile), spool, profile)
-                       if spool is not None else None)
-            threshold, matched, diagnostic, scale = scan(args.source, timing, meta, stats, models, fs, args, profile, decoded=decoded)
+                       if spool is not None and not use_tiles else None)
+            threshold, matched, diagnostic, scale = scan(args.source, timing, meta, stats, models, fs,
+                                                         args, profile, decoded, candidate_spool)
+            spool_bytes = spool.tell() if spool is not None else 0
+            if candidate_spool is not None:
+                spool = candidate_spool
             bounds = segment_bounds(timing)
             started = time.perf_counter()
             tags, coinc, bg, cross = associations(threshold, matched, round(args.coincidence_us * 1e-6 * fs), bounds, fs)
+            by_threshold = threshold_coincidences(threshold, bounds, fs, args.coincidence_us)
             profile["coincidence_s"] = time.perf_counter() - started
             started = time.perf_counter()
             intervals, refs = snippets(threshold, matched, bounds, round(args.pre_us*1e-6*fs),
@@ -373,7 +414,7 @@ def main():
             shutil.copyfile(args.baseline, path)
             profile["baseline_copy_s"] = time.perf_counter() - started
             counts = write_extension(path, args.source, timing, meta, scale, models, args,
-                                     (threshold, matched, diagnostic, tags, coinc, bg, cross, intervals, refs), profile, spool=spool)
+                                     (threshold, matched, diagnostic, tags, coinc, bg, cross, intervals, refs), profile, spool=spool, by_threshold=by_threshold)
             started = time.perf_counter()
             with uproot.open(args.baseline) as first, uproot.open(path) as second:
                 original, product = load_root(first), load_root(second)
@@ -396,7 +437,7 @@ def main():
     print(json.dumps(dict(profile, extension_wall_s=time.perf_counter()-wall,
                           extension_cpu_s=time.process_time()-cpu,
                           extension_rss_kib=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
-                          datasets_equal=datasets, counts=counts, tree_compressed_bytes=sizes,
+                          datasets_equal=datasets, counts=counts, tree_compressed_bytes=sizes, spool_bytes=spool_bytes,
                           file_bytes=args.output.stat().st_size), indent=2), flush=True)
 
 

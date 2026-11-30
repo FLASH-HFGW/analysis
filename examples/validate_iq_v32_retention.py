@@ -91,6 +91,32 @@ def rows(tree, fields):
     return zip(*(cols[k] for k in fields))
 
 
+def check_threshold_coincidences(burst, threshold, tags, coinc, primary):
+    """Compare the new primary 3 RMS tuples to the legacy threshold-only tuples."""
+    data = burst["threshold_coincidences"].arrays(library="np")
+    observed = Counter()
+    for record in zip(*(data[k] for k in ("window_us", "rms_multiple", "first",
+                                         "second", "third", "span"))):
+        window, cut, a, b, c, span = record
+        ids = (a, b) if c < 0 else (a, b, c)
+        if any(threshold[i][2] != cut for i in ids):
+            raise ValueError("coincidence row fails its threshold criterion")
+        if c < 0:
+            observed[(window, cut, "pair")] += 1
+        else:
+            observed[(window, cut, "triple")] += 1
+    primary_three = (data["window_us"] == primary) & (data["rms_multiple"] == 3)
+    new = Counter(zip(*(data[k][primary_three] for k in ("first", "second", "third", "span"))))
+    legacy = Counter()
+    for _, a, b, c, span in coinc:
+        ids = (a, b) if c < 0 else (a, b, c)
+        if all(tags[i][3] == 0 for i in ids):
+            legacy[tuple(tags[i][4] for i in ids) + ((-1,) if c < 0 else ()) + (span,)] += 1
+    if legacy != new:
+        raise ValueError("new 3 RMS coincidence tuples differ from the legacy catalog")
+    return {f"{window:g}/{cut}/{kind}": count for (window, cut, kind), count in observed.items()}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("initial", "optimized"):
@@ -108,7 +134,7 @@ def main():
 
         schema = json.loads(str(b["schema"]))
         prior_schema = json.loads(str(a["schema"]))
-        if any(schema[key] != value for key, value in prior_schema.items()):
+        if any(schema[key] != value for key, value in prior_schema.items() if key != "waveform_source"):
             raise ValueError("original scientific provenance changed")
         noise_paths = a["noise"].classnames(recursive=True, cycle=False)
         if noise_paths != b["noise"].classnames(recursive=True, cycle=False):
@@ -135,11 +161,13 @@ def main():
         lengths = waveform["stop"]-waveform["start"]
         np.testing.assert_array_equal(waveform["adc_offset"], np.cumsum(lengths)-lengths)
         count = same_adc(a, b, waveform)
+        levels = (check_threshold_coincidences(b, threshold, tags, coinc, schema["coincidence_us"])
+                  if "threshold_coincidences" in b else None)
         direct = check_midas(args.source, new, b["adc"], waveform) if args.source else None
         assert read_snippet(optimized, NO_SNIPPET, "TM010") is None
         print(json.dumps(dict(
             baseline_datasets=datasets, catalog_rows={name: b[name].num_entries for name in CATALOGS},
-            snippets=len(intervals), adc_samples=count, raw_verified_samples=direct,
+            snippets=len(intervals), adc_samples=count, raw_verified_samples=direct, threshold_coincidences=levels,
             missing_threshold_snippets=refs[0].count(NO_SNIPPET),
             threshold_populations={f"{m}/{cut}": n for (m, cut), n in
                                    Counter((int(row[1]), int(row[2])) for row in threshold).items()},

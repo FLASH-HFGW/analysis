@@ -255,3 +255,10 @@ waveforms for matched triggers, high-threshold episodes and threshold-only
 coincidences by default. It shares decoded MIDAS blocks between burst
 processing and waveform extraction through private scratch. The baseline
 replay and production scheduler remain independent of this experimental path.
+
+The next experimental iteration adds independent coincidence catalogs
+at all three thresholds, links nested episodes through 3 RMS parent
+rows, and stages candidate-adjacent decoded blocks for selective
+waveform extraction. The adaptive PSD study is a separate comparison.
+The reconstruction uses the fixed filter and the production v3.1
+workflow remains separate.

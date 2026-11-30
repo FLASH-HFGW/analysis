@@ -56,8 +56,8 @@ bytes plus interval metadata. The default request is 16 µs before and
 24 µs after the peak or estimated onset, with extension to the end of a
 threshold episode if needed.
 
-The burst scan writes six interleaved native int16 channels to private
-scratch in received-sample order as it consumes each decoded event.
+The previous full-spool path writes six interleaved native int16 channels
+to private scratch in received-sample order.
 After finalizing the unchanged catalogs and coincidences, it fetches
 only the selected merged ranges at byte offset `12 * received_index`.
 The spool stores 12 bytes per received sample and needs approximately
@@ -68,4 +68,96 @@ MIDAS. The baseline reconstruction still needs its own pass because the
 burst scan uses the finalized v3.1 population statistics and timing inventory.
 
 
-The coincidence input uses 3 RMS peaks to avoid replicated detections at nested thresholds. The higher tiers are available in the threshold tree. A tuple passes when its maximum time minus its minimum fits the configured sample window (10 samples at the default 2 µs). Pairs within triples appear in the pair catalog. For an exploratory accidental estimate, each mode's tags are shifted together by a mode- and trial-dependent offset in 50 ms received-time strata, retaining local rates and same-mode cross-method dependence. Eight shifts are diagnostic. Fast common disturbances, stratum-edge effects and inter-mode correlations require further validation before interpreting a background or excess.
+The compatibility coincidence view uses 3 RMS peaks to avoid replicated detections at nested thresholds. The higher tiers are available in the threshold tree. A tuple passes when its maximum time minus its minimum fits the configured sample window (10 samples at the default 2 µs). Pairs within triples appear in the pair catalog. For an exploratory accidental estimate, each mode's tags are shifted together by a mode- and trial-dependent offset in 50 ms received-time strata, retaining local rates and same-mode cross-method dependence. Eight shifts are diagnostic. Fast common disturbances, stratum-edge effects and inter-mode correlations require further validation before interpreting a background or excess.
+
+## Multithreshold coincidences
+
+The original `coincidences`, `tags`, `cross_method` and `accidentals`
+trees remain the compatibility view. The new threshold-only tables
+repeat the peak-index full-span calculation independently for each of
+3, 5 and 7 RMS at 1, 2 and 3 µs, and at an additional configured
+primary window if supplied. A three-mode tuple requires a peak at the
+specified threshold from each mode. The stored window is rounded to
+samples. Episode onset and exclusive stop describe a threshold interval.
+Its peak is the index used for coincidences. A matched-filter arrival
+is the fitted onset of the modeled impulse response.
+
+| Tree under BurstV32 | Meaning |
+| --- | --- |
+| `threshold_parents` | Original threshold row ID and the enclosing 3 RMS episode ID for the same mode and segment |
+| `threshold_coincidences` | Same-level threshold row references, span, segment, window, mode bitmask, pair-in-triple flag and cluster ID |
+| `threshold_clusters` | Unique temporal components across levels at each window, with an inclusive envelope, mode bitmask and threshold bitmask |
+| `threshold_background` | Observed trial 0 and eight shifted counts per segment, window, cut and mode set, with a separate count excluding pairs present in triples |
+
+Mode bits 1, 2 and 4 denote TM010, TM011 and TM012. Threshold bits 1,
+2 and 4 denote 3, 5 and 7 RMS. Pair masks are 3, 5 and 6 and the
+triple mask is 7. Pair rows within a same-level triple are retained and
+flagged. A cluster is a connected component of overlapping closed
+peak envelopes. Each tuple envelope includes the peaks of its members
+and their 3 RMS ancestors. This makes related tuples across threshold
+levels findable without counting nested episodes as independent events.
+A cluster's union of modes may contain three modes even if it has no
+three-mode tuple. Clusters are descriptive and may join unrelated nearby
+activity. The eight displaced controls shift within 50 ms strata and
+preserve same-mode local structure. Neither rare high-threshold zero
+counts nor the exploratory shift counts justify a significance claim.
+
+Use `python examples/recut_iq_threshold.py output.root 5.5` for a
+read-only list of 3 RMS rows with peak voltage strictly above 5.5 times
+the mode's stored AC RMS. A recut uses the available peak and reference
+only. It cannot recover a new start, duration or split of an episode,
+and may return missing snippet references. The exact 3/5/7 interval
+trees remain authoritative for their respective cuts.
+
+## Candidate-adjacent decoded spool
+
+The default writer takes one burst-stage MIDAS pass. The fixed filter
+and threshold detector receive the same blocks and context as before.
+The writer stages 256-sample tiles intersecting any 3 RMS exceedance
+or matched trigger, with padding for the configured pre/post durations.
+The event immediately following a pending block can contribute
+pre-trigger context. Ranges are clipped to their continuity segment.
+Only covered original words are written to a packed spool. An index
+maps received ordinals to spool offsets, and waveform extraction fails
+if a requested sample is absent. The committed ROOT still contains
+only the merged selected intervals. All above-threshold samples are
+considered for staging, which covers long episodes even when the peak
+arrives before the episode ends.
+
+This retains only candidate-adjacent decoded data and keeps at most
+adjacent digitizer blocks in the waveform stager. The sparse range
+index grows with retained coverage. `--full-spool` selects the previous
+reference writer. That path also handles unusually large configured
+padding relative to the shortest digitizer event. The v3.1 replay
+remains a separate pass. A direct live fusion would need the final
+complex mean and RMS before assigning threshold crossings, while the
+fixed filter and coincidence retention depend on their unchanged
+global baseline and complete episodes. Capturing every decoded sample
+during the baseline pass would exchange decompression for full-run
+scratch again. Indexed compressed replay would require authenticated
+seek checkpoints and decoder support. Neither alternative is part of
+this iteration.
+
+## Adaptive PSD study
+
+`examples/study_iq_adaptive_psd.py` is a paired held-out study, separate
+from reconstruction. The fixed reference uses the existing first-half
+training region. The adaptive arm uses a median-averaged two-sided Welch
+PSD on the preceding event's second half and evaluates the next whole
+event with guarded edges. It uses the same complex template and unit
+amplitude gain normalization as the reference. A training region with
+a sample exceeding 7 RMS uses the fixed model instead. Robust averaging
+reduces the impact of weaker short transients. The test never trains
+on its own evaluation region or on synthetic injections. At segment
+changes it restarts training and cadence.
+
+The first eligible held-out block and subsequent 20 s sampling epochs
+provide a low-duty-factor initial comparison. The cadence reflects the
+small one-second noise-power variation seen in the initial benchmark
+and is a study setting. The NPZ stores each modeled PSD and the JSON
+records training and evaluation start indices, mode, update key,
+normalization, noise-score summaries, injected amplitudes relative to
+the fixed noise scale, and timing. This compares a preceding-block
+robust update to the current fixed mean-Welch fit. It does not isolate
+the effect of update cadence from the robust estimator. Reconstruction
+continues to use the fixed model.

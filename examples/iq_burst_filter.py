@@ -12,7 +12,7 @@ THRESHOLDS = (3, 5, 7)
 class ImpulseFilter:
     """Finite-support approximation to the two-sided GLS correlation."""
 
-    def __init__(self, noise, fs, center_hz, decay_s):
+    def __init__(self, noise, fs, center_hz, decay_s, average="mean"):
         if not (0 < decay_s and abs(center_hz) < fs / 2):
             raise ValueError("invalid ringdown coordinates")
         t = np.arange(int(np.ceil(8 * decay_s * fs))) / fs
@@ -20,7 +20,7 @@ class ImpulseFilter:
         nfft = max(8192, 8 * len(t))
         if len(noise) < 2 * nfft:
             raise ValueError("insufficient training data for the template")
-        _, self.psd = welch(noise, fs, nperseg=nfft, return_onesided=False)
+        _, self.psd = welch(noise, fs, nperseg=nfft, return_onesided=False, average=average)
         self.floor = float(np.median(self.psd) * 1e-4)
         if not np.isfinite(self.floor) or self.floor <= 0:
             raise ValueError("degenerate noise PSD")
