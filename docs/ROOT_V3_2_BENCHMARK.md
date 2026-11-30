@@ -306,3 +306,152 @@ There were 840,421 threshold rows with the missing-snippet sentinel.
 Every one of the 1,351,784 retained sample times matched all six original
 MIDAS ADC words. All 12 targeted tests passed, including the existing
 injection suite, retention cases and decoded-spool readback.
+
+## Third iteration: threshold tiers and candidate-adjacent staging
+
+The same staged Run 01429 MIDAS input and local v3.1 replay were used.
+Totals add the historical measured baseline to each measured extension.
+Compression remained ZSTD level 4, with one configured FFT worker and
+the same local software environment. This is one full observation per
+revision on a shared host. The separate regression audit and adaptive
+study are outside the staged reconstruction wall time.
+
+| Metric | v3.1 | Initial v3.2 | Optimized v3.2 | New v3.2 |
+| --- | ---: | ---: | ---: | ---: |
+| ROOT bytes | 156,578,030 | 1,549,891,423 | 186,661,414 | 187,469,564 |
+| Staged reconstruction wall (s) | 329.924 | 755.324 | 711.096 | 703.979 |
+| End-to-end incl. original staging and checksum (s) | 435.381 | 860.781 | 816.553 | 809.436 |
+| Extension wall (s) | — | 425.400 | 381.173 | 374.055 |
+| Total CPU (s) | 292.704 | 657.993 | 573.284 | 603.256 |
+| Peak RSS (MiB) | 722.324 | 928.973 | 734.668 | 864.207 |
+| MIDAS passes | 1 | 3 | 2 | 2 |
+| Total RAW read/unpack (s) | 110.641 | 324.125 | 214.348 | 211.679 |
+| Spool size (bytes) | 0 | 0 | 12,582,912,000 | 3,854,540,544 |
+| Spool write + fetch (s) | — | — | 88.910 | 52.549 |
+| Matched-filter wall (s) | — | 155.236 | 149.265 | 165.710 |
+| Matched-filter CPU (s) | — | — | 147.671 | 164.177 |
+| Coincidences and shifts (s) | — | 2.200 | 2.237 | 8.327 |
+| Retained snippets | 0 | 721,884 | 6,592 | 6,592 |
+| Retained ADC time samples | 0 | 157,842,249 | 1,351,784 | 1,351,784 |
+
+New spool writes: 11.315 s. Sparse fetch: 41.233 s.
+Extension wall change: -7.118 s. Spool reduction: 69.37%.
+
+| Window (µs) | RMS | 010/011 | 010/012 | 011/012 | Triples | Pairs outside triples | Clusters |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 3 | 1,587 | 1,714 | 996 | 9 | 4,270 | 4,259 |
+| 1 | 5 | 0 | 0 | 0 | 0 | 0 | 0 |
+| 1 | 7 | 0 | 0 | 0 | 0 | 0 | 0 |
+| 2 | 3 | 2,312 | 2,680 | 1,687 | 18 | 6,625 | 6,579 |
+| 2 | 5 | 0 | 0 | 0 | 0 | 0 | 0 |
+| 2 | 7 | 0 | 0 | 0 | 0 | 0 | 0 |
+| 3 | 3 | 2,963 | 3,689 | 2,342 | 28 | 8,910 | 8,820 |
+| 3 | 5 | 0 | 0 | 0 | 0 | 0 | 0 |
+| 3 | 7 | 0 | 0 | 0 | 0 | 0 | 0 |
+
+| Window (µs) | RMS | 010/011 | 010/012 | 011/012 | Triples |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 3 | 729–788 | 1,042–1,074 | 715–745 | 1–4 |
+| 1 | 5 | 0–0 | 0–0 | 0–0 | 0–0 |
+| 1 | 7 | 0–0 | 0–0 | 0–0 | 0–0 |
+| 2 | 3 | 1,384–1,456 | 1,994–2,034 | 1,358–1,450 | 3–11 |
+| 2 | 5 | 0–0 | 0–0 | 0–0 | 0–0 |
+| 2 | 7 | 0–0 | 0–0 | 0–0 | 0–0 |
+| 3 | 3 | 2,055–2,155 | 2,950–3,008 | 2,035–2,158 | 7–21 |
+| 3 | 5 | 0–0 | 0–0 | 0–0 | 0–0 |
+| 3 | 7 | 0–0 | 0–0 | 0–0 | 0–0 |
+
+New-tree compressed basket bytes: {'threshold_parents': 555771, 'threshold_coincidences': 130808, 'threshold_clusters': 97027, 'threshold_background': 1626}
+
+Observed pairs in the count table include pairs embedded in triples.
+The outside-triples column excludes those pairs. The cluster column
+counts distinct temporal components touching the specified cut.
+The second table gives the ranges over eight shifted trials, all
+computed within 50 ms strata in received coordinates. The 2 µs
+3 RMS totals are 6,679 pairs and 18 triples, including 54 pair rows
+inside triples. The 5 and 7 RMS coincidence counts are zero at all
+windows. The sparse high-threshold counts and the limited shifted
+controls support descriptive comparisons only. A read-only 5.5 RMS
+peak recut returned three original 3 RMS rows, without recomputing
+threshold intervals.
+
+| Mode | 3 RMS episodes | 5 RMS episodes | 7 RMS episodes | Fixed-PSD matched candidates |
+| --- | ---: | ---: | ---: | ---: |
+| TM010 | 318,061 | 23 | 1 | 0 |
+| TM011 | 221,401 | 0 | 0 | 0 |
+| TM012 | 314,199 | 1 | 0 | 0 |
+
+The candidate-adjacent decoded spool is 69.37% smaller and saves
+36.361 s of scratch I/O. The staged reconstruction saved 7.118 s
+in this observation. Extension CPU and peak RSS increased. The new
+coincidence tables and sparse staging index account for additional
+processing and memory. The filter model and operation order were
+preserved. The filter timing difference alone does not estimate a
+change in filtering complexity. No new snippets or sample times were
+needed for the threshold tiers, since the 5/7 RMS episodes already
+qualify for retention.
+
+The independent full-run audit preserved all 67 baseline datasets, all
+853,686 threshold episodes, the legacy coincidence, association and
+shift tables, the exact primary 3 RMS tuple identities, and the fixed
+PSD and filter diagnostics. Each of the 6,592 retained intervals and
+all 1,351,784 sample times matched the previous coverage. All six
+original int16 channels were checked directly against MIDAS at every
+retained time. Every candidate snippet reference was unchanged. The
+25 higher-threshold rows mapped to 24 distinct 3 RMS ancestors.
+The 19 I/Q tests passed. Elevated-rate pilots again preserved all
+4,035 matched rows and their parameter values. Two candidate-spool
+pilot extensions took 3.343 and 3.390 s. A full-spool pilot with the
+same new coincidence science took 3.411 s. The pilot spools used
+35,160,576 and 75,497,472 bytes respectively.
+
+### Paired adaptive-PSD study
+
+The 11 held-out blocks span the start and 20 s steps through 200 s.
+Each mode and arm searched 11,531,674 samples, or about 2.306 s of
+evaluation time per mode. The study recorded zero noise-only
+triggers at statistic 6 in either arm. All 33 adaptive training
+regions passed the 7 RMS veto. The output NPZ contains two-sided
+PSD arrays and the JSON identifies evaluation indices, preceding
+training indices, normalization and injection outcomes.
+
+| Mode | Adaptive/fixed local PSD band power range | Mean absolute variance error, fixed → adaptive | Median block 99.9% score quantile, fixed → adaptive | Recoveries at nominal SNR 6, fixed → adaptive |
+| --- | ---: | ---: | ---: | ---: |
+| TM010 | 0.965–0.996 | 1.75% → 0.66% | 2.619 → 2.641 | 754 → 799 |
+| TM011 | 0.966–1.012 | 1.15% → 0.66% | 2.622 → 2.632 | 755 → 779 |
+| TM012 | 0.958–1.013 | 1.74% → 0.66% | 2.618 → 2.638 | 713 → 749 |
+
+Band power was integrated within ±80 kHz of the nominal IF. Variance
+error measures absolute deviation of the complex normalized variance
+from unity. There were 1,408 injections per mode and level in each
+arm at a common amplitude scale set by the fixed model. At nominal
+SNR 8 both arms recovered 1,406 per mode. At 12 both recovered all
+1,408. At SNR 4 the fixed/adaptive totals across all modes were 8
+and 11. At SNR 8 the absolute mean timing offset was under 0.005 samples,
+the median amplitude ratios ranged from 1.000 to 1.006 and median
+absolute phase errors ranged from 0.057 to 0.061 rad. The phase
+summary removes nominal carrier rotation associated with sample
+lag.
+
+The fixed arm used 12.258 CPU seconds including initial training.
+The adaptive evaluations used 12.235 CPU seconds plus 2.757 for
+PSD updates. Each updated filter added 35,336 bytes of resident model
+arrays while both filters were present. The combined study peaked
+at 284.3 MiB RSS, including FFT and Welch workspaces and the stored
+diagnostic PSDs. This RSS is a combined measurement. It does not
+isolate peak allocator overhead per arm.
+
+The adaptive arm improved variance normalization and near-trigger
+recovery in these blocks. Its evaluation tail was also slightly
+higher. The comparison combines a training cadence change with a
+median rather than mean Welch estimator. The limited held-out
+exposure and single-run comparison support keeping the fixed filter
+as the reconstruction reference. A longer paired test with a
+fixed-median control would help distinguish the effect of robust
+estimation from cadence and compare recovery at matched false-trigger
+rates.
+
+The validated ROOT file is
+`/tmp/flash-v32-results/full-multilevel32.root` on `ui.cloudcnaf`.
+Adaptive diagnostics are in `full-adaptive.json` and `full-psds.npz`
+in the same scratch directory.
