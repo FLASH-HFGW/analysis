@@ -241,3 +241,11 @@ out of tool output, documentation and Git. Do not reset counters,
 interrupt jobs, create another scheduler or submit manually as a
 diagnostic. Validate changes in isolation and use the official dry
 run before allowing the existing cron to act.
+
+## Isolated ROOT v3.2 experiment
+
+The `experimental/root-v32` branch adds a local reconstruction and burst extension
+outside the scheduler. Run 01429 is the initial reference. The v3.2 writer consumes
+a verified staged RAW file and a local v3.1 replay, writing only to scratch. See
+[design and reader schema](../ROOT_V3_2_DESIGN.md) and
+[Run 01429 benchmark](../ROOT_V3_2_BENCHMARK.md).
