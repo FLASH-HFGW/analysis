@@ -1,11 +1,14 @@
 """Deterministic and colored-noise validation for the experimental extension."""
+from argparse import Namespace
+import json
 import unittest
+from unittest.mock import patch
 
 import numpy as np
 from scipy.signal import lfilter
 
-from iq_burst_filter import Episodes, ImpulseFilter, coincidences
-from reconstruct_iq_v32 import snippets
+from iq_burst_filter import Episodes, ImpulseFilter, MODES, coincidences
+from reconstruct_iq_v32 import scan, snippets
 
 
 class BurstTest(unittest.TestCase):
@@ -57,6 +60,31 @@ class BurstTest(unittest.TestCase):
             for index, *_ in model.search(z, halo, len(z)-halo, 12, distance):
                 hits += abs((index-1000+2500) % 5000 - 2500) <= 8
             self.assertEqual(hits, 50)
+
+    def test_filter_masks_a_digitizer_discontinuity(self):
+        rng = np.random.default_rng(21)
+        size = 65536
+        fs = 5e6
+        data = np.rint(rng.standard_normal((2, 6, size))*100).astype(np.int16)
+        t = np.arange(80)/fs
+        ringdown = 9000*np.exp((-1/(2e-6) + 2j*np.pi*1.25e6)*t)
+        # The truncated pulse at the first segment end must not bridge the gap.
+        for block, index, length in ((0, size-5, 5), (1, size-2048, len(t))):
+            data[block, 0, index:index+length] += ringdown[:length].real.astype(np.int16)
+            data[block, 1, index:index+length] -= ringdown[:length].imag.astype(np.int16)
+        blocks = [(0, 0, data[0]), (1, size, data[1])]
+        pairs = {mode: [2*i, 2*i+1] for i, mode in enumerate(MODES)}
+        metadata = dict(pairs_json=json.dumps(pairs),
+                        bor_settings_json=json.dumps({"Channel_range_mV": [2000]*6}))
+        stats = {mode: dict(ac_rms_V=0.009, mean_I_V=0, mean_Qhardware_V=0)
+                 for mode in MODES}
+        models = {mode: (1.25e6, 2e-6) for mode in MODES}
+        profile = dict(threshold_s=0., filter_s=0.)
+        with patch("reconstruct_iq_v32.blocks", return_value=iter(blocks)):
+            _, found, _, _ = scan(None, None, metadata, stats, models, fs,
+                                  Namespace(dead_us=8, trigger=30), profile)
+        self.assertIn((1, 0, 2*size-2048), [row[:3] for row in found])
+        self.assertTrue(all(row[0] == 1 for row in found))
 
     def test_coincidence_span_and_shared_waveforms(self):
         streams = [np.array([[100, 0], [120, 1]]), np.array([[108, 2]]), np.array([[110, 3]])]

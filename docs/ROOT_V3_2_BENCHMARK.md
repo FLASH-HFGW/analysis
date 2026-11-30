@@ -68,3 +68,129 @@ The initial pilot used `--max-events 6` with auxiliary archiving disabled
 because a truncated scan lacks the end-of-run snapshot. It included
 6,291,456 received samples, one valid spectral window, 4,957 threshold
 episodes and 923,205 retained waveform samples.
+
+BOR and EOR both record `With_TWPA=True` and pump enabled. The nominal IF
+noise check integrated the archived one-second PSD within ±80 kHz of
+the nominal digital center. The 5th–95th percentile ranges were
+1.583–1.622 × 10⁻⁵ V² (TM010), 6.737–6.896 × 10⁻⁶ V² (TM011), and
+2.547–2.608 × 10⁻⁶ V² (TM012). These are checks of band power stability
+over the 209 windows. They do not measure transient correlations or validate
+the full FFT-grid PSD model across the entire acquisition.
+
+## Full-acquisition performance
+
+The v3.2 path reuses the measured v3.1 reconstruction as its first stage.
+The total adds the measured baseline and extension; there was one full
+measurement per stage. A six-event pilot provided an initial readback and
+a short repeat. The baseline replay started before the extension pilot
+finished, and pilot development overlapped part of that replay on the
+shared host. The full extension ran after baseline reconstruction and
+comparison. No cache flush or machine-wide isolation was imposed.
+
+Compute-only is the sum of instrumented ADC conversion, spectral,
+statistical, detector, coincidence and snippet-planning phases. Staged
+wall time also includes MIDAS reading, HDF5 writes, ROOT compression,
+copying and validation. ROOT validation is timed separately. The baseline
+analyzer includes its HDF5 checks in its enclosing wall time. Staging
+and file checksum are shown only in the end-to-end row. There was no
+archive publication. Peak RSS is the maximum of the sequential stages.
+
+| Metric | v3.1 | v3.2 | Absolute difference | Relative difference |
+| --- | ---: | ---: | ---: | ---: |
+| RAW read/unpack (s) | 110.641 | 324.125 | +213.484 | +192.95% |
+| ADC decode/conversion (s) | 5.740 | 7.453 | +1.713 | +29.84% |
+| Existing spectral FFT/statistics (s) | 133.566 | 133.566 | +0.000 | +0.00% |
+| Existing anomaly processing (s) | 13.057 | 13.057 | +0.000 | +0.00% |
+| 3/5/7 threshold processing (s) | 0.000 | 33.486 | +33.486 | — |
+| Matched filter including PSD fit and peak selection (s) | 0.000 | 155.236 | +155.236 | — |
+| Coincidence catalogs and time slides (s) | 0.000 | 2.200 | +2.200 | — |
+| Snippet interval planning (s) | 0.000 | 1.214 | +1.214 | — |
+| ROOT serialization/compression incl. snippet selection (s) | 3.464 | 14.783 | +11.319 | +326.73% |
+| Baseline copy (s) | 0.000 | 1.727 | +1.727 | — |
+| ROOT validation (s) | 3.456 | 6.241 | +2.785 | +80.57% |
+| Compute-only instrumented phases (s) | 152.364 | 346.213 | +193.848 | +127.23% |
+| Total reconstruction from staged RAW (s) | 329.924 | 755.324 | +425.400 | +128.94% |
+| End-to-end incl. staging and checksum (s) | 435.381 | 860.781 | +425.400 | +97.71% |
+| CPU (s) | 292.704 | 657.993 | +365.289 | +124.80% |
+| Peak RSS (MiB) | 722.324 | 928.973 | +206.648 | +28.61% |
+| ROOT size (MB) | 156.578 | 1,549.891 | +1,393.313 | +889.85% |
+
+## Storage and candidate counts
+
+The local replay wrote 156,578,030 bytes. The v3.2 product wrote 1,549,891,423 bytes, an increase of 1,393,313,393 bytes. The isolated extension took 425.400 s wall time and 365.289 s CPU time.
+At the observed rates and compression, 1,000 comparable runs would occupy 156.578 GB (v3.1) or 1549.891 GB (v3.2). This is conditional on comparable durations and candidate populations.
+Incremental bytes per catalog candidate row were 1632.1 including shared waveforms, indexes and ROOT metadata. This denominator includes nested threshold rows. Compressed basket bytes were 1,372,317,006 for waveform data and its index, 0 for the matched candidate catalog alone, and 4,120,094 for coincidence records, tags and shifts.
+
+| Mode | 3 RMS episodes | 5 RMS episodes | 7 RMS episodes | Filter candidates |
+| --- | ---: | ---: | ---: | ---: |
+| TM010 | 318,061 | 23 | 1 | 0 |
+| TM011 | 221,401 | 0 | 0 | 0 |
+| TM012 | 314,199 | 1 | 0 | 0 |
+
+The snippet tree contains 721,884 merged intervals and 157,842,249 jointly stored samples.
+
+The retained sample fraction was 15.05%. Waveform baskets and the
+snippet index accounted for 98.5% of the file-size increase. Live
+candidate records at the default trigger were all threshold episodes.
+The matched-filter scan returned zero candidates at statistic 6.
+At rerun, all 67 v3.1 datasets were compared byte for byte with
+the v3.2 copy. Catalog references and interval ordering were verified.
+For 25 distributed snippets in the first RAW block, the reader
+reproduced the original ADC volts exactly in all three modes.
+
+## Coincidence diagnostics
+
+| Maximum full span | Two-mode threshold tuples | Three-mode threshold tuples |
+| --- | ---: | ---: |
+| 1 µs (5 samples) | 4,297 | 9 |
+| 2 µs (10 samples, persisted) | 6,679 | 18 |
+| 3 µs (15 samples) | 8,994 | 28 |
+
+At 2 µs, the eight shifted controls ranged from 4,807 to 4,895
+two-mode tuples and 3 to 11 three-mode tuples. The observed counts
+exceed these controls. A joint digitizer index was verified across
+the three modes. Cable and analog timing offsets remain uncalibrated,
+and local circular shifts can remove fast shared noise or acquisition
+artifacts. These counts alone do not characterize the cause of the
+excess. Full-run cross-method and matched-only counts were zero.
+
+## Storage stress and pilot repeatability
+
+| Six-event scenario | Matched rows | Threshold rows | ADC samples | ROOT bytes | Increase over pilot v3.1 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Pilot v3.1 | — | — | — | 55,781,096 | — |
+| Empty catalog fixture with noise diagnostics | 0 | 0 | 0 | 55,906,954 | 125,858 |
+| Default filter trigger 6 | 0 | 4,957 | 923,205 | 64,038,692 | 8,257,596 |
+| Elevated rate, filter trigger 2.8 | 4,035 | 4,957 | 1,550,779 | 69,611,888 | 13,830,792 |
+
+The empty fixture tested the writer and schema overhead on a copy of
+the pilot baseline using the same noise diagnostics. It took 0.223 s
+including the copy and readback. The elevated-rate pilot took 3.229 s
+for the extension. It contained 1,479, 1,299 and 1,257 matched rows by
+mode, 107 two-mode tuples, two three-mode tuples, and 171 same-mode
+cross-method associations. Matched baskets occupied 133,785 bytes
+(33.2 compressed basket bytes per matched row). All 43 pilot datasets
+matched the baseline in each reconstruction.
+
+The v3.1 pilot analyzer plus ROOT conversion and validation took
+approximately 4.200 and 3.244 s across two runs. The two equivalent
+timed default extensions took 3.102 and 3.097 s, with 0.934 and 0.967 s
+in the matched filter. Both v3.2 files were 64,038,692 bytes. These
+short repeats reflect warm local execution. There is no full-run
+variance estimate.
+
+For follow-up, measure the impulse response and inter-mode group delays
+with a shared calibrated injection, and then rerun the filter using
+measured noise and lag-dependent backgrounds across several runs.
+Benchmark waveform retention before scaling to production-sized batches.
+Even with zero matched candidates, 3 RMS episodes drove the Run 01429
+waveform cost. A follow-up should measure the effect of calibrated
+snippet lengths and lossless ADC compression while retaining all
+catalog rows. The three-pass RAW layout is the largest source of
+additional read time and a separate target for optimization.
+
+The validated scratch file on `ui.cloudcnaf` is
+`/tmp/flash-v32-results/full32.root`. Its local replay baseline is
+`/tmp/flash-v32-results/full31.root`. The test command
+`python -m unittest discover -s examples -p 'test_iq*_v3*.py'`
+passed 10 tests.
