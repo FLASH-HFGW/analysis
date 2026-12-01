@@ -652,3 +652,160 @@ entire candidate spool and the entire frame store simultaneously.
 A compact, exact path for previously unseen acquisitions remains
 open. The validated deferred output is `full-single-exact32.root`
 in the Run 01429 scratch directory.
+
+## Fifth iteration: cold operation, certificate accounting and template calibration
+
+### Run 01429 certificate accounting
+
+The staged RAW again matched authoritative Adler-32 `e1fdf17f`.
+Registration used the validated local v3.1 baseline and took 83.564 s
+wall and 13.545 CPU s. The compressed RAW hash read accounted for
+78.574 s. Reference validation, hashing, library startup and writing
+the manifest took the remaining 4.990 s together. Registration
+performed zero MIDAS decodes.
+
+The measured certified launch with that manifest took 579.979 s from
+staged RAW. The preflight was 90.602 s wall and 14.431 CPU s, including
+86.978 s for the compressed RAW checksums. The producer took 488.383 s
+wall and 578.542 CPU s, including one complete MIDAS decode. It used
+3,854,540,544 bytes of peak ADC scratch, 4,232,803,794 bytes of total
+temporary products and 1,274.2 MiB peak producer RSS. The producer
+recorded 132.963 s of RAW read/unpack, 161.265 s of filter wall time
+(158.798 CPU s) and 4.109 s of structural validation. The separate
+scientific audit passed against the validated v3.2 product. The output
+was 187,469,801 bytes.
+
+| Scope from staged RAW | Full MIDAS decodes | Additional compressed RAW checksum reads | Wall (s) | CPU (s) |
+| --- | ---: | ---: | ---: | ---: |
+| Replay with an existing registered certificate, measured | 1 | 1 | 579.979 | 592.972 |
+| Register an available baseline and replay, sum of measured components | 1 | 2 | 663.543 | 606.517 |
+| Build a v3.1 baseline, register and replay, sum of measured components | 2 | 2 | 993.467 | 899.221 |
+
+The last row includes the historical 329.924 s staged v3.1 baseline
+and its 292.704 CPU s, measured from the same Run 01429 input. Building
+that native baseline used about 347 MB for HDF5 and ROOT together.
+Sequential prerequisite and replay scratch are not added as if they
+coexisted. The last two rows sum phases and were not monolithic timed
+jobs. Add a single RAW staging transfer if starting from the archive.
+The prior 21.077 s staging measurement is a separate observed component.
+An already included checksum read must not be added again. The earlier
+493.982 s certified figure is a producer-only observation with a
+pre-existing validated baseline. It excludes creating that baseline,
+registration and launch preflight.
+
+Certificate absence or failed preflight selects cold processing. A
+failure discovered during final certified validation exits without a
+result. A retry is a new invocation and counts as another MIDAS pass.
+The identity manifest remains usable across retries if both staged
+RAW and native ROOT baseline still match. A previous run's PSD has
+no role in certifying the current acquisition's statistics.
+
+### Autonomous Run 01429 and scratch tradeoff
+
+| Metric | Word cache, previous | Byte planes, current |
+| --- | ---: | ---: |
+| Complete MIDAS decoding passes | 1 | 1 |
+| Staged producer wall (s) | 703.245 | 867.902 |
+| Producer CPU (s) | 586.027 | 694.128 |
+| Peak producer RSS (MiB) | 1,224.0 | 1,210.4 |
+| RAW read and unpack (s) | 113.491 | 118.533 |
+| Baseline and frame capture (s) | 402.203 | 477.979 |
+| Deferred burst scan (s) | 271.430 | 307.729 |
+| Threshold processing (s) | 36.741 | 39.127 |
+| Filter wall / CPU (s) | 141.027 / 139.722 | 146.590 / 145.091 |
+| Threshold/coincidence finalization and snippet planning (s) | 8.167 | 8.214 |
+| Encoded ADC bytes | 9,079,217,920 | 8,001,553,369 |
+| Peak ADC scratch (bytes) | 9,137,047,072 | 8,059,382,521 |
+| Peak total temporary products (bytes) | 9,327,840,521 | 8,250,175,970 |
+| Frame write / replay (s) | 22.119 / 81.265 | 37.738 / 109.175 |
+| ROOT write and waveform serialization (s) | 4.686 | 6.314 |
+| ROOT structural validation (s) | 5.548 | 7.514 |
+| ROOT bytes | 187,469,780 | 187,469,802 |
+
+Byte planes reduced peak ADC scratch by **1.078 GB (11.8%)**. They
+increased measured wall time under shared-host conditions. The
+word-cache alternative remains selectable. The first six events
+gave the following lossless codec comparison, with all words checked
+after decoding.
+
+| Representation | Encoded bytes | Encoder CPU (s) |
+| --- | ---: | ---: |
+| Words, ZSTD-1 | 54,513,146 | 0.107 |
+| Byte planes, ZSTD-1 | 48,039,479 | 0.191 |
+| Byte planes, ZSTD-3 | 48,312,164 | 0.232 |
+| Byte planes, ZSTD-6 | 47,717,763 | 0.745 |
+| Byte planes, cramjam default LZ4 | 55,351,994 | 1.280 |
+
+The lane-wise marginal ADC entropies were 8.75–10.13 bits per word.
+These are descriptive sample statistics. Inter-sample dependence
+can permit lower rates. ZSTD-6 saved only 0.32 MB beyond ZSTD-1 in
+the pilot for nearly four times the encoding CPU. Byte-plane ZSTD-1
+is the lowest scratch choice fully benchmarked on this acquisition.
+
+The exact cold algorithm needs the final complex mean and AC RMS
+for global thresholding and sample-wise centering before complex64
+rounding in the filter. Replacing that centering with a late scalar
+correction after convolution changes operation order. Without a
+same-acquisition certificate or a proved exclusion bound, early
+samples may still affect candidate ranking, threshold intervals
+and coincidence-dependent waveform selection. The measured cold
+path retains the six ADC lanes in lossless batches for that reason.
+It discards completed batches during deferred evaluation. A more
+compact general exact algorithm remains open.
+
+The full byte-plane run preserved the 67 baseline datasets,
+853,686 original threshold episodes, all 3/5/7 coincidence catalogs
+and clusters and all reference-filter diagnostics exactly. The
+independent audit compared each of the 1,351,784 retained sample
+times across six ADC channels directly to the original MIDAS words.
+The eligible legacy 2 µs 3 RMS pairs/triples remained 6,679/18.
+The 5/7 counts, and default fixed matched-filter count, remained
+zero. Both new 01429 ROOT products stay in private scratch.
+[Cold ROOT](/tmp/flash-v32-results/full-plane32.root) · [Operational certified ROOT](/tmp/flash-v32-results/full-operational-certified32.root)
+
+The retrieved Run 00680 covariance record, VNA calibration identities,
+authoritative filter parameter table and paired Run 01429/01431
+template study are in the dedicated calibration report.
+[Matched-filter calibration and provenance](ROOT_V3_2_MATCHED_FILTER_CALIBRATION.md)
+
+### Compatible sequence check
+
+The verified 01430–01432 acquisitions retain their previously
+benchmarked certified one-pass results (499.750, 524.768 and 514.835 s
+producer wall time). New six-event codec pilots on all three runs
+preserved every ADC word and showed similar scratch savings.
+
+| Run | Word ZSTD-1 bytes | Byte-plane ZSTD-1 bytes | Byte-plane write / replay (s) |
+| --- | ---: | ---: | ---: |
+| 01430 | 54,470,763 | 48,006,438 | 0.236 / 0.271 |
+| 01431 | 54,501,443 | 48,031,095 | 0.222 / 0.259 |
+| 01432 | 54,417,662 | 47,961,343 | 0.240 / 0.257 |
+
+The Run 01431 full cold run used the staged-input launcher without
+a same-acquisition certificate. Its eligible PSD predecessor was the
+post-validation current-run export from 01430. The fixed filter
+remained the reference template and exported a fresh noise model
+derived from Run 01431 for later runs. Run 01430 and Run 01432 were
+not rerun in full with the byte-plane codec in this iteration.
+
+Run 01431 launched cold in 898.731 s wall from staged RAW.
+Preflight took 103.746 s wall and 14.120 CPU s.
+It made one compressed checksum read and selected cold mode before
+decoding. The producer took 792.879 s wall and 641.039
+CPU s, used one complete MIDAS pass, and peaked at
+931.6 MiB RSS, 8,059,220,350 bytes of ADC scratch
+and 8,249,999,790 bytes of total temporary products.
+It wrote 187,703,800 ROOT bytes. The scientific audit against
+the earlier inherited certified product matched all 67 datasets,
+856,630 threshold episodes, the threshold coincidence tiers and
+clusters, fixed-PSD diagnostics and every retained ADC word. It
+preserved 6,673 snippets with 1,368,711 ADC sample times. The default matched
+candidate count remained zero. The 2 µs 3 RMS pairs/triples were
+6,758/21 and the 5/7 counts were zero.
+
+All 27 I/Q tests passed. The suite includes both lossless frame
+layouts, certificate selection and identity checks, and synthetic
+complex-pole recovery and overlap invariance. The held-out
+template study also used verified Run 01431 ADC data with independent
+noise training.
+[Run 01431 cold ROOT](/tmp/flash-v32-results/sequence/run01431-plane32.root)

@@ -31,11 +31,12 @@ class DeferredADC:
 
     frames_per_file = 16
 
-    def __init__(self, path, limit):
+    def __init__(self, path, limit, codec="byte-plane"):
         self.path = path
         self.path.mkdir()
         self.file = None
         self.limit = limit
+        self.codec = codec
         self.frames = []
         self.bytes = 0
         self.peak = 0
@@ -47,7 +48,10 @@ class DeferredADC:
     def append(self, segment, start, channels):
         begin = time.perf_counter()
         words = np.stack(channels).astype("<i2", copy=False)
-        encoded = cramjam.zstd.compress(words, level=1)
+        encoded_words = words
+        if self.codec == "byte-plane":
+            encoded_words = np.ascontiguousarray(words.view("u1").reshape(6, -1, 2).transpose(0, 2, 1))
+        encoded = cramjam.zstd.compress(encoded_words, level=1)
         if self.bytes + len(encoded) > self.limit:
             raise ValueError(f"exact ADC scratch would exceed the {self.limit:,}-byte limit")
         if len(self.frames) % self.frames_per_file == 0:
@@ -75,7 +79,11 @@ class DeferredADC:
                     if len(packed) != size:
                         raise ValueError("truncated deferred ADC frame")
                     decoded = cramjam.zstd.decompress(packed, output_len=12*length)
-                    words = np.frombuffer(decoded, dtype="<i2").reshape(6, length)
+                    if self.codec == "byte-plane":
+                        planes = np.frombuffer(decoded, dtype="u1").reshape(6, 2, length)
+                        words = np.ascontiguousarray(planes.transpose(0, 2, 1)).view("<i2").reshape(6, length)
+                    else:
+                        words = np.frombuffer(decoded, dtype="<i2").reshape(6, length)
                     size_read += size
                     self.read_s += time.perf_counter()-begin
                     yield segment, start, words
@@ -184,11 +192,12 @@ def baseline(source, path, args, callback, reference):
             from iq_root_worker import group_complete
             group_complete(out)
             calibration = out["calibration"].attrs
+            unresolved = "External calibration references unresolved in isolated reconstruction"
             calibration["external_references_json"] = (
-                reference["calibration"].attrs["external_references_json"] if reference is not None else "[]")
+                reference["calibration"].attrs.get("external_references_json", "[]") if reference is not None else "[]")
             calibration["external_reference_policy"] = (
-                reference["calibration"].attrs["external_reference_policy"] if reference is not None
-                else "External calibration references unresolved in isolated reconstruction")
+                reference["calibration"].attrs.get("external_reference_policy", unresolved)
+                if reference is not None else unresolved)
             provenance = out.create_group("provenance")
             provenance.attrs.update(raw_url=args.raw_url, raw_size=meta["source_size_bytes"],
                                     root_schema_version="3.1", software_commit=args.software_commit)
@@ -234,6 +243,7 @@ def main():
     parser.add_argument("--export-noise", type=Path, help="new file for validated in-run PSD measurements")
     parser.add_argument("--raw-adler32", required=True)
     parser.add_argument("--raw-url", default="")
+    parser.add_argument("--deferred-codec", choices=("byte-plane", "word"), default="byte-plane")
     parser.add_argument("--scratch-limit-gib", type=float, default=10.)
     parser.add_argument("--max-events", type=int)
     parser.add_argument("--trigger", type=float, default=6.)
@@ -288,7 +298,7 @@ def main():
                         quality, catalog = certified_baseline(args.source, hdf, args, reference,
                                                               models, profile, spool, inherited, measured)
                     else:
-                        adc = DeferredADC(temp/"deferred.zst", int(args.scratch_limit_gib*2**30))
+                        adc = DeferredADC(temp/"deferred.zst", int(args.scratch_limit_gib*2**30), args.deferred_codec)
                         quality = baseline(args.source, hdf, args, adc.append, reference)
                     baseline_wall = time.perf_counter()-phase
                     hdf_bytes = hdf.stat().st_size
@@ -358,6 +368,7 @@ def main():
                         burst = result["BurstV32"]
                         burst["reconstruction"] = json.dumps(dict(
                             midas_passes=1, certified_reference=args.certify_reference,
+                            deferred_codec=args.deferred_codec if not args.certify_reference else None,
                             adc_scratch_peak=peak_adc_scratch, noise=noise,
                             applied_by_segment={str(seg): ("inherited" if inherited and seg == min(
                                 s for s,_ in diagnostic) else "newly estimated")

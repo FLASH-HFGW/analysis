@@ -271,3 +271,68 @@ A non-TWPA configuration without recorded FET settings is ineligible
 for inheritance. The TWPA comparison uses the recorded path switch,
 enabled state and pump settings and records any separate FET settings
 that are available.
+
+## Operational entry point and certificate lifecycle
+
+`examples/run_iq_v32_experimental.py` is a local staged-input launcher
+for an experimental worker. It accepts a staged RAW, a new output
+path and the run configuration, in that order. Supply the authoritative
+RAW Adler-32. The preflight makes one sequential **compressed** byte
+read to verify the Adler-32 and compute SHA-256. It does not decompress
+MIDAS. The subprocess reports its complete MIDAS passes separately.
+Use independent scratch output and a process exit check in the worker.
+
+For a new acquisition, invoke the launcher without a certificate.
+It selects the one-pass deferred implementation. The default cache
+stores little-endian ADC byte planes compressed with ZSTD level 1 in
+bounded event frames. During replay it rejoins the bytes as the exact
+signed ADC words. Completed frame batches are unlinked, so lossless
+deferred ADC and the whole candidate spool do not coexist at their
+individual peaks. Use `--deferred-codec word` for the previous exact
+representation. Neither path changes floating-point order, global
+normalization, event grouping, overlap, nor selection. The configured
+disk limits and block-buffer behavior otherwise remain unchanged.
+
+A certificate is a previously validated **same-acquisition** native
+ROOT baseline plus a registration manifest. The registry records run,
+RAW size, Adler-32 and SHA-256, and the reference ROOT size and SHA-256.
+The native baseline remains the source of the event inventory and
+per-mode exact mean and RMS. Registration checks EOR, complete windows,
+usable statistics and matching acquisition identity. It takes zero
+MIDAS decodes. Only register a baseline for which scientific provenance
+is already established. The manifest ties bytes to the chosen
+baseline and is not an independent physics validation.
+
+```sh
+python examples/run_iq_v32_experimental.py input.mid.gz result.root run.json \
+  --expected-adler32 CHECKSUM --reference validated-baseline.root \
+  --certificate certificate.json --register-certificate
+python examples/run_iq_v32_experimental.py input.mid.gz result.root run.json \
+  --expected-adler32 CHECKSUM --reference validated-baseline.root \
+  --certificate certificate.json
+```
+
+Registration leaves the result path unused. Keep the manifest and
+baseline together. On each replay or retry the preflight checks their
+identity against the staged bytes. An absent, unreadable or incompatible
+certificate selects cold processing before decoding. A verification
+failure after choosing the certified path fails the attempt without
+publishing a result. An explicit cold retry would count as another
+complete MIDAS read. Likewise, a prerequisite v3.1 reconstruction from
+RAW counts as one full read before the certified replay adds its own.
+A previously validated baseline can be used without creating it
+again. A validated cold v3.2 product can also serve as the baseline
+for a later retry through its native v3.1 manifest.
+
+To build a baseline specifically for this workflow, run the standard
+local v3.1 analyzer with compact spectra, auxiliary archiving, and the
+appropriate digitizer pair mapping. Convert and validate it with
+`examples/benchmark_iq_v32.py`. This is a separate baseline pass.
+Use the autonomous path for the first v3.2 result when no same-run
+baseline exists. Cross-run PSD reuse is separately gated and needs
+no statistics certificate. The launcher can supply `--noise-directory`
+and a fresh `--export-noise` path to either reconstruction path.
+
+The validated impulse model stays unchanged. Experimental covariance
+and VNA poles run in a separate held-out study.
+[Matched-filter implementation audit and calibration evidence](ROOT_V3_2_MATCHED_FILTER_CALIBRATION.md)

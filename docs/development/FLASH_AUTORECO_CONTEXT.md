@@ -270,3 +270,11 @@ size-capped lossless deferred frames for exact global normalization.
 Predecessor PSD records are versioned, configuration-gated and distinct
 from current-run statistics and later PSD measurements. The original
 two-pass entry point remains available for comparison.
+
+The experimental staged-input launcher verifies the compressed RAW
+and checks a persisted identity for certified replay. An archived
+same-run baseline can be registered without decoding. A baseline
+created solely for a replay adds a full prerequisite pass. Fresh
+runs default to deferred byte-plane compression with exact global
+normalization. Template calibration and held-out comparisons remain
+outside autoreco and preserve the validated fixed-filter behavior.

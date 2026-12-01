@@ -16,21 +16,23 @@ from reconstruct_iq_v32_single import DeferredADC
 class SinglePassTest(unittest.TestCase):
     def test_lossless_deferred_frames_and_limit(self):
         words = np.random.default_rng(42).integers(-32768, 32768, (6, 2048), dtype=np.int16)
-        with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory)/"temporary.zst"
-            cache = DeferredADC(path, 50000)
-            try:
-                cache.append(0, 0, words)
-                cache.append(1, 2048, words)
-                with self.assertRaisesRegex(ValueError, "exceed"):
-                    cache.append(1, 4096, words)
-                blocks = list(cache.replay())
-                self.assertEqual([(seg, start) for seg, start, _ in blocks], [(0, 0), (1, 2048)])
-                for _, _, actual in blocks:
-                    np.testing.assert_array_equal(actual, words)
-            finally:
-                cache.close()
-            self.assertFalse(path.exists())
+        for codec in ("word", "byte-plane"):
+            with self.subTest(codec=codec):
+                with tempfile.TemporaryDirectory() as directory:
+                    path = Path(directory)/"temporary.zst"
+                    cache = DeferredADC(path, 50000, codec)
+                    try:
+                        cache.append(0, 0, words)
+                        cache.append(1, 2048, words)
+                        with self.assertRaisesRegex(ValueError, "exceed"):
+                            cache.append(1, 4096, words)
+                        blocks = list(cache.replay())
+                        self.assertEqual([(seg, start) for seg, start, _ in blocks], [(0, 0), (1, 2048)])
+                        for _, _, actual in blocks:
+                            np.testing.assert_array_equal(actual, words)
+                    finally:
+                        cache.close()
+                    self.assertFalse(path.exists())
 
     def test_noise_integrity_and_chain_compatibility(self):
         fs = 5e6
