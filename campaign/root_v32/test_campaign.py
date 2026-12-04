@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from schedule import pilot_runs, reconcile
+from schedule import expired_held, pilot_runs, reconcile
 
 
 class SchedulerTest(unittest.TestCase):
@@ -31,6 +31,28 @@ class SchedulerTest(unittest.TestCase):
         self.assertEqual(reconcile(self.root, self.state, queue, True), (True, False))
         self.assertEqual(self.state["phase"], "reconnecting")
         self.assertEqual(self.state["cluster"], 8)
+
+    def test_input_spool_hold_uses_a_slot_without_stopping_the_campaign(self):
+        queue = {self.attempt: [dict(ClusterId=8, ProcId=0, JobStatus=5, HoldReasonCode=16)]}
+        self.assertEqual(reconcile(self.root, self.state, queue, True), (True, True))
+        self.assertEqual(self.state["phase"], "spooling")
+
+    def test_normal_running_ad_can_omit_reconnect_value(self):
+        queue = {self.attempt: [dict(ClusterId=8, ProcId=0, JobStatus=2,
+                                     JobCurrentReconnectAttempt=None)]}
+        self.assertEqual(reconcile(self.root, self.state, queue, True), (True, True))
+        self.assertEqual(self.state["phase"], "submitted")
+
+    def test_expired_hold_is_required_for_replacement(self):
+        job = dict(JobStatus=5, HoldReasonCode=26, HoldReasonSubCode=0, VacateReasonCode=1008,
+                   NumJobStarts=1, NumJobCompletions=0, LastVacateTime=120,
+                   LastJobLeaseRenewal=10, JobLeaseDuration=100)
+        with patch("schedule.time.time", return_value=200):
+            self.assertTrue(expired_held(job))
+            self.assertFalse(expired_held(dict(job, RemoteHost="starter")))
+            self.assertFalse(expired_held(dict(job, LastJobLeaseRenewal=150)))
+            self.assertFalse(expired_held(dict(job, NumJobCompletions=1)))
+            self.assertFalse(expired_held(dict(job, JobStatus=2)))
 
     def test_empty_history_without_positive_rejection_is_ambiguous(self):
         with patch("schedule.ads", return_value=[]):
