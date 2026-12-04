@@ -14,7 +14,7 @@ import uuid
 
 HERE = Path(__file__).resolve().parent
 TAG = "FlashV32Attempt"
-FIELDS = ("ClusterId,ProcId,JobStatus,ExitCode,ExitBySignal,HoldReason,FlashV32Attempt,"
+FIELDS = ("ClusterId,ProcId,JobStatus,ExitCode,ExitBySignal,HoldReason,HoldReasonCode,FlashV32Attempt,"
           "FlashV32Staged,JobDisconnectedDate,JobCurrentReconnectAttempt")
 AUTH = re.compile(r"Submitting job\(s\)\s+Hellow, [^\n]+\.\s+Please visit: "
                   r"https://condor\.psge\.cloud\.infn\.it/key/\S+\s*")
@@ -177,7 +177,9 @@ def reconcile(root, state, queue, pilot):
         raise ValueError("Attempt matches an unexpected cluster")
     status = job["JobStatus"]
     state.update(cluster=job["ClusterId"], condor_status=status)
-    if status == 5:
+    if status == 5 and job.get("HoldReasonCode") == 16:
+        state.update(phase="spooling")
+    elif status == 5:
         state.update(phase="held", hold_reason=job.get("HoldReason"))
     elif status in (3, 4):
         state.update(phase="awaiting_validation")
