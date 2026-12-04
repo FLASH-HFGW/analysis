@@ -314,3 +314,9 @@ Raw paths, file digests, time provenance, fit trials and ODB snapshot
 digests are preserved in the refresh directory. A missing ROOT product
 can later acquire an EOR snapshot. Operational re-audits can therefore
 add evidence even with a fixed measurement inventory and logbook.
+
+The frozen replay matched the inventory and session files byte for byte.
+All fit settings, fitted values, residuals, uncertainties, flags and
+classification fields matched exactly. Only optimizer elapsed times
+differed in the human-readable diagnostics. The comparison and replay
+source hashes are recorded in `adaptive_replay_verification.json`.
