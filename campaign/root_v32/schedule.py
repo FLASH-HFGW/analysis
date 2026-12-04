@@ -197,7 +197,7 @@ def reconcile(root, state, queue, pilot):
             raise RuntimeError(f"Completed run {state['run']} has no validation receipt")
         atomic(path, state)
         return False, False
-    elif status == 2 and job.get("JobCurrentReconnectAttempt", 0) > 0:
+    elif status == 2 and (job.get("JobCurrentReconnectAttempt") or 0) > 0:
         state.update(phase="reconnecting", disconnected_since=job.get("JobDisconnectedDate"),
                      reconnect_attempts=job["JobCurrentReconnectAttempt"])
     else:
@@ -273,7 +273,7 @@ def authorize_bootstrap_retry(root, run, bundle):
     atomic(path, state)
 
 
-LEASE_FIELDS = (FIELDS + ",HoldReasonCode,HoldReasonSubCode,VacateReasonCode,LastVacateTime,"
+LEASE_FIELDS = (FIELDS + ",HoldReasonSubCode,VacateReasonCode,LastVacateTime,"
                 "LastJobLeaseRenewal,JobLeaseDuration,NumJobStarts,NumJobCompletions,RemoteHost,LastRemoteHost")
 
 
@@ -325,7 +325,11 @@ def recover_one(root, rows, pilots, bundle, run, wait):
         if state["phase"] == "validated":
             with (root / ".publish.lock").open("a") as lock:
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                publish(path.parent / state["attempt"], state, True)
+                from compare_recovery import compare
+                directory = path.parent / state["attempt"]
+                atomic(directory / "v31_compatibility.json", compare(
+                    directory / "results/result.root", run))
+                publish(directory, state, True)
             return
         if state["phase"] in ("failed", "held", "ambiguous", "rejected") or not wait:
             return
