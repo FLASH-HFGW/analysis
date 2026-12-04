@@ -336,3 +336,10 @@ and a fresh `--export-noise` path to either reconstruction path.
 The validated impulse model stays unchanged. Experimental covariance
 and VNA poles run in a separate held-out study.
 [Matched-filter implementation audit and calibration evidence](ROOT_V3_2_MATCHED_FILTER_CALIBRATION.md)
+
+## Finite December commissioning campaign
+
+The [Runs 05000–05205 commissioning record](ROOT_V3_2_CAMPAIGN_05000_05205.md)
+tracks acquisition eligibility, calibration provenance, staged Condor
+admission, isolated publication and recovery. The historical benchmark
+and template reports remain the design references.
