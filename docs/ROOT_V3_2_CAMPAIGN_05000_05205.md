@@ -43,7 +43,9 @@ depends on the sweep-time routing and mode selection.
 | TM011 | `927bcdf9404b3b61` | 20:27:02–20:28:23 | 8.803583894 | 19,145 | 2.152 | Unassigned |
 | TM011 | `3fad3c30f5e04c06` | 20:32:54–20:34:15 | 8.803583774 | 20,621 | 1.791 | Conditional at Run 05000 BOR |
 
-The Rome clock is independently witnessed for the last TM011 session.
+SubRun47 ended at 19:06:46 UTC. Under the Rome timestamp interpretation
+these sweeps fall between that EOR and the Run 05000 BOR. The Rome
+clock is independently witnessed for the last TM011 session.
 The other rows retain both timestamp interpretations in
 `calibration_provenance.json`. This file also records the exact
 frequency ranges, trace hashes, ODB content match, fit diagnostics and
@@ -70,9 +72,10 @@ path that requires a different bundle and a conclusively failed cluster.
 The eight Stage A selections include the configuration boundary and
 span the eligible interval. Only successful reconstruction, EOR
 matching, per-retained-waveform validation against MIDAS and returned
-ROOT SHA-256 verification unlock Stage B. Each job requests one CPU,
-2.5 GB RAM and a scratch reservation based on the compressed input plus
-a scaled byte-plane cap and margin. Byte-plane is the default from the
+ROOT SHA-256 verification unlock Stage B. Each job requests one CPU and a scratch reservation based on the
+compressed input plus a scaled byte-plane cap and margin. The first
+pilot requested 2.5 GB RAM. Future admissions request 4 GB to preserve
+memory headroom and avoid placing two v3.2 jobs on a 6 GB worker. Byte-plane is the default from the
 01429 benchmark, where it reduced ADC cache peak by 1.078 GB while
 preserving the ADC words. Stage C requires measured archive-I/O review
 and a current capacity check before increasing the ceiling to 24.
@@ -91,6 +94,52 @@ retain their Condor identity and may finish. Use the same runtime and
 bundle to reconcile on restart. The worker and audit produce no writes
 to the official reconstruction logbook. Keep the attempt directories
 and receipts through any software rollback.
+
+## Live commissioning status on 4 December 2026
+
+The pilot selected Runs 05000, 05001, 05051, 05077, 05103, 05128,
+05154 and 05205. The first two jobs were accepted as 8519 and 8520.
+They staged RAW and then exited before reconstruction because the
+worker's Python executable path was empty. After their terminal
+failures were reconciled, the corrected source bundle at
+`c19bc4b` used an absolute interpreter path.
+
+The eight current clusters are 8524, 8525, 8526, 8527, 8532, 8533,
+8534 and 8535 in run order. All staged RAW. At 14:24 CET all had
+entered starter reconnection on four offload hosts. The queue retains
+their assigned ClusterIds. They continue to occupy eight slots and
+admission is paused. The cause of the starter disconnections is
+unconfirmed. Condor advertised 94 unclaimed slots during the pilot,
+which did not establish the health of the assigned workers.
+The snapshot recorded up to 20,000,000 KiB of reported job disk
+usage including compressed RAW. No held cluster or validated
+production-scale result was observed at that point.
+
+The commissioning recommendation is **NO-GO for routine parallel
+production** while the starter disconnects and Stage A validation
+remain unresolved. Zero products have been accepted for publication.
+The access and exclusive-create probe in the experimental archive
+succeeded. There is no measured campaign throughput or validated
+cross-run scientific comparison at this checkpoint. The same-run
+v3.1 production files were unavailable during the preflight. Existing
+tests and the reference benchmark cover native schema round-trip and
+waveform preservation. The real pilot's independent waveform and EOR
+checks remain pending.
+
+The input inventory represents 1.96 TB of compressed RAW. Using the
+Run 01429 cold byte-plane benchmark for planning gives roughly 40 CPU
+hours and 38 GB of output for 205 inputs, conditional on comparable
+run sizes and output rates. This excludes the pilot waveform audit,
+transfer, retries and publication readback. A concurrency ceiling of
+16 remains gated on full Stage A validation. The 24-job ceiling
+also requires measured archive-I/O evidence.
+
+The finite scheduler, serialized publisher and reporting process use
+`campaign.log`, `publication.log`, and `report.log` in the
+runtime. The report follows campaign and publication completion.
+The current ClassAds are in `condor_reconnect_snapshot.json`. The
+checkpoint summary uses only validated products. Existing cluster
+IDs remain the authoritative recovery keys.
 
 ## Reproduction
 
