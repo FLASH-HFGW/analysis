@@ -69,17 +69,29 @@ def measurement(path, inventory):
                        strongest_bin_hz=float(PSD["frequency_first_hz"] + peak*denom),
                        strongest_bin_psd_v2_hz=float(spectrum[peak]), median_psd_v2_hz=float(np.median(spectrum)),
                        matched_count=matched[i,], matched_per_acquired_second=matched[i,]/exposure)
+            association = inventory.get("calibration", {}).get(mode)
+            row["calibration_status"] = association["status"] if association else "unassigned"
+            row["calibration_session"] = association["id"] if association else ""
             for level in (3, 5, 7):
                 row[f"threshold_{level}_count"] = thresholds[i, level]
                 row[f"threshold_{level}_per_acquired_second"] = thresholds[i, level]/exposure
             rows.append(row)
         coincidences = burst["coincidences"].arrays(["third"], library="np")["third"]
         by_multiplicity = Counter(2 if int(third) < 0 else 3 for third in coincidences)
+        threshold_coincidences = burst["threshold_coincidences"].arrays(
+            ["third", "rms_multiple", "window_us"], library="np")
+        threshold_groups = Counter(
+            (int(window), int(level), 2 if int(third) < 0 else 3)
+            for third, level, window in zip(*(threshold_coincidences[k]
+                                             for k in ("third", "rms_multiple", "window_us"))))
         # Keep the actual stored trial, method, and segment records.
         background = burst["accidentals"].arrays(library="np")
         threshold_background = burst["threshold_background"].arrays(library="np")
         return rows, dict(run=inventory["run"], coincidence_multiplicity=by_multiplicity,
                           BOR_EOR_configuration_changes=end_configuration(baseline, inventory),
+                          threshold_coincidence_counts=[
+                              dict(window_us=window, rms_multiple=level, multiplicity=multiplicity, count=count)
+                              for (window, level, multiplicity), count in sorted(threshold_groups.items())],
                           accidentals={k: v.tolist() for k, v in background.items()},
                           threshold_background={k: v.tolist() for k, v in threshold_background.items()},
                           digitizer_duration_s=float(exposure))
@@ -114,8 +126,15 @@ def main():
     args = parser.parse_args()
     args.output.mkdir()
     rows = {r["run"]: r for r in read(args.runtime / "inventory.json")["runs"]}
+    calibration = args.runtime / "calibration_provenance.json"
+    if calibration.is_file():
+        provenance = read(calibration)
+        rows[provenance["first_run"]]["calibration"] = {
+            r["session"]["mode"]: dict(status=r["campaign_status"], id=r["session"]["id"])
+            for r in provenance["sweep_candidates"] if r["stored_at_first_bor"]}
     pilot = set(read(args.runtime / "pilot_runs.json"))
     states = sorted((read(p) for p in args.runtime.glob("*/state.json")), key=lambda r: r["run"])
+    previous = [read(p) for p in sorted(args.runtime.glob("*/*/final_state.json"))]
     modes, run_results = [], []
     for state in states:
         if state["phase"] != "validated":
@@ -151,6 +170,8 @@ def main():
     atomic(args.output / "campaign_summary.json",
            dict(eligible=eligible, validated=len(run_results), remaining=eligible-len(run_results),
                 status=Counter(s["phase"] for s in states),
+                attempts_by_run=[dict(run=s["run"], cluster=s.get("cluster"), phase=s["phase"],
+                                      attempt=s["attempt"]) for s in states+previous],
                 publication_count=sum(r["publication"] is not None for r in run_results),
                 capacity=capacity, completed_runs=run_results))
 
