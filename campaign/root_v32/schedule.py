@@ -72,7 +72,7 @@ def resources(row):
     return cap, int(gib + cap + 5.999)
 
 
-def prepare(directory, row, pilot, attempt, bundle):
+def prepare(directory, row, pilot, attempt, bundle, exclude_hosts=()):
     directory.mkdir()
     for name in ("source.tar.gz", "deps.tar.gz", "worker.sh"):
         os.link(bundle / name, directory / name)
@@ -82,6 +82,8 @@ def prepare(directory, row, pilot, attempt, bundle):
     commit = (bundle / "commit").read_text().strip()
     if not re.fullmatch(r"[a-f0-9]{40}", commit):
         raise ValueError("Invalid bundle commit")
+    exclude = "".join(f' && TARGET.Machine =!= "{host}"' for host in exclude_hosts)
+    requirement = f"requirements = True{exclude}\n" if exclude else ""
     (directory / "job.sub").write_text(f"""universe = vanilla
 executable = worker.sh
 arguments = {commit}
@@ -101,18 +103,18 @@ t1_oauth_permissions = profile,email,openid,offline_access
 +FlashV32Attempt = "{attempt}"
 +FlashV32Staged = false
 +FlashV32Run = {row["run"]}
-queue 1
+{requirement}queue 1
 """)
 
 
-def submit(root, row, pilot, bundle):
+def submit(root, row, pilot, bundle, exclude_hosts=()):
     run_dir = root / str(row["run"])
     run_dir.mkdir(exist_ok=True)
     state_path = run_dir / "state.json"
     previous = read(state_path) if state_path.exists() else None
     attempt = uuid.uuid4().hex
     directory = run_dir / attempt
-    prepare(directory, row, pilot, attempt, bundle)
+    prepare(directory, row, pilot, attempt, bundle, exclude_hosts)
     if previous:
         atomic(run_dir / previous["attempt"] / "final_state.json", previous)
     state = dict(attempt=attempt, run=row["run"], phase="submitting", started=time.time(),
@@ -269,10 +271,70 @@ def authorize_bootstrap_retry(root, run, bundle):
     atomic(path, state)
 
 
+LEASE_FIELDS = (FIELDS + ",HoldReasonCode,HoldReasonSubCode,VacateReasonCode,LastVacateTime,"
+                "LastJobLeaseRenewal,JobLeaseDuration,NumJobStarts,NumJobCompletions,RemoteHost,LastRemoteHost")
+
+
+def expired_held(job):
+    return (job.get("JobStatus") == 5 and job.get("HoldReasonCode") == 26
+            and job.get("HoldReasonSubCode") == 0 and job.get("VacateReasonCode") == 1008
+            and job.get("NumJobStarts") == 1 and job.get("NumJobCompletions") == 0
+            and job.get("LastVacateTime", 0) > 0 and not job.get("RemoteHost")
+            and job.get("JobLeaseDuration", 0) > 0 and job.get("LastJobLeaseRenewal", 0) > 0
+            and time.time() > job["LastJobLeaseRenewal"] + job["JobLeaseDuration"])
+
+
+def recover_one(root, rows, pilots, bundle, run, wait):
+    from publish import DESTINATION, MOUNT, publish
+
+    if run not in pilots:
+        raise ValueError("Recovery is limited to the Stage A selection")
+    path = root / str(run) / "state.json"
+    journal = root / "controlled_replacement.json"
+    state = read(path)
+    if journal.exists():
+        record = read(journal)
+        if record["run"] != run or record["original"]["attempt"] == state["attempt"]:
+            raise RuntimeError("A controlled replacement was already reserved. Inspect the journal.")
+    else:
+        queue = ads("condor_q", f"{TAG} isnt undefined", LEASE_FIELDS)
+        held = [j for j in queue if j[TAG] == state["attempt"]]
+        history = ads("condor_history", f'{TAG} == "{state["attempt"]}"', LEASE_FIELDS)
+        if (len(held) != 1 or history or held[0]["ClusterId"] != state["cluster"]
+                or not expired_held(held[0]) or not all(expired_held(j) for j in queue if j["JobStatus"] != 4)):
+            raise RuntimeError("Original attempt is not conclusively lease-expired and held")
+        if not MOUNT.is_mount() or not DESTINATION.is_dir():
+            raise RuntimeError("Experimental publication archive is unavailable")
+        old_dir = path.parent / state["attempt"]
+        if ((DESTINATION / f"run{run:05d}").exists()
+                or any((old_dir / name).exists() for name in
+                       ("publication.json", "results/receipt.json", "results/result.root"))):
+            raise RuntimeError("Prior output or publication requires reconciliation")
+        hosts = sorted({j["LastRemoteHost"].split("@")[-1] for j in queue if expired_held(j)})
+        if not all(re.fullmatch(r"[a-zA-Z0-9.-]+", host) for host in hosts):
+            raise ValueError("Unexpected execute host name")
+        atomic(journal, dict(run=run, original=state, original_classad=held[0], excluded_hosts=hosts))
+        submit(root, next(row for row in rows if row["run"] == run), True, bundle, hosts)
+    while True:
+        state = read(path)
+        matches = ads("condor_q", f'{TAG} == "{state["attempt"]}"', LEASE_FIELDS)
+        reconcile(root, state, {state["attempt"]: matches} if matches else {}, True)
+        print(f"Controlled replacement run {run} cluster {state.get('cluster')} {state['phase']}", flush=True)
+        if state["phase"] == "validated":
+            with (root / ".publish.lock").open("a") as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                publish(path.parent / state["attempt"], state, True)
+            return
+        if state["phase"] in ("failed", "held", "ambiguous", "rejected") or not wait:
+            return
+        time.sleep(20)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("runtime", type=Path)
     parser.add_argument("--wait", action="store_true")
+    parser.add_argument("--recover-one", type=int)
     parser.add_argument("--bundle", type=Path)
     parser.add_argument("--retry-bootstrap", type=int, action="append", default=[])
     parser.add_argument("--status", action="store_true", help="Read/reconcile without admitting more jobs")
@@ -289,6 +351,9 @@ def main():
             atomic(path, pilot_runs(rows))
         pilots = read(path)
         bundle = (args.bundle or root / "bundle").resolve()
+        if args.recover_one is not None:
+            recover_one(root, rows, pilots, bundle, args.recover_one, args.wait)
+            return
         for run in args.retry_bootstrap:
             authorize_bootstrap_retry(root, run, bundle)
         while True:
