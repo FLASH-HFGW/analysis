@@ -70,7 +70,7 @@ def inspect(raw, run, rows):
         result["input_bytes"] = path.stat().st_size
         if result["input_bytes"] <= 0:
             raise ValueError("Empty archive input")
-        if result["rucio_status"] not in ("0", "2"):
+        if result["rucio_status"] != "0":
             raise ValueError("Rucio status does not meet the acquisition release gate")
         stamp, odb, sha = bor(path, run)
         if stamp != start:
