@@ -56,3 +56,50 @@ product. Publication then uses a unique experimental attempt directory
 with a verified SHA-256 and receipt. Only after these checks may the
 same controller authorize the other expired Stage A holds. The site
 second-start protection and the original held clusters are preserved.
+
+## Cluster 8684 diagnostic at 17:12 CET
+
+Cluster 8684 started on offload-15388 at 16:26:04 CET. The schedd
+recorded a starter-shadow disconnection at 17:08:25 and five reconnect
+attempts by 17:12. The last reported lease renewal was 17:08:50,
+with a 2,400-second lease. Exact attempt
+`4af05eb07474408a9d5aad5a99c524aa` remained in the queue, with zero
+completions, no matching history record, and no output transfer
+statistics. The local attempt directory contained only input files.
+There was no publication. The user event log and worker streams
+were unavailable while the starter was unreachable.
+
+The last resource update accounted for 709 seconds of user CPU,
+125 seconds of system CPU, 3,974,152 KiB RSS and 16,658,001 KiB
+scratch usage. The starter allocated 4,224 MB memory and 30,408,704
+KiB scratch. RSS was close enough to the allocation to check the
+cgroup peak and OOM counters. The snapshot by itself does not
+establish an OOM kill. The retained collector ad was last heard
+at 17:03:51 CET.
+
+Both the official same-run job 8514 and cluster 8684 used Condor
+spooling and staged RAW directly via GFAL. The official job used
+one CPU, 4 GB of requested memory and 100 GiB of scratch on
+offload-21233. It published ROOT from the worker and returned a
+small status/receipt sandbox. The v3.2 replacement used one CPU,
+4 GB of requested memory and 29 GiB of scratch on offload-15388.
+It used a lossless deferred ADC cache to extend the native ROOT
+product, required an independent retained-waveform audit, and
+would return the ROOT and receipt via CEDAR for submit-side
+comparison and publication. The replacement disconnected before
+any reported CEDAR output transfer. Its input sandbox was about
+4.7 MB, and GFAL RAW staging had finished.
+
+Please correlate cluster 8684.0 at 17:08:25 CET on offload-15388
+with the startd/starter logs, the access-point shadow and CCB logs,
+host lifecycle and network records, and kernel or cgroup OOM
+events. Confirm whether the starter and job survived, and whether
+any output sandbox was retained. The same-run v3.1 success and
+the original four paired socket closures bound the comparison.
+The failure mode is loss of starter contact. Its underlying
+host or transport cause remains unconfirmed.
+
+The queue and history snapshot is in
+`diagnosis-8684.KhsqA3Vt/` under the campaign runtime. The existing
+single-job controller retains responsibility for validating and
+publishing any returned result. Stage A admission remains closed.
