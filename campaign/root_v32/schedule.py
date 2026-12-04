@@ -1,0 +1,260 @@
+"""Finite experimental ROOT v3.2 campaign. Run on the submit host."""
+import argparse
+from collections import Counter
+import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import time
+import uuid
+
+HERE = Path(__file__).resolve().parent
+TAG = "FlashV32Attempt"
+FIELDS = "ClusterId,ProcId,JobStatus,ExitCode,ExitBySignal,HoldReason,FlashV32Attempt,FlashV32Staged"
+AUTH = re.compile(r"Submitting job\(s\)\s+Hellow, [^\n]+\.\s+Please visit: "
+                  r"https://condor\.psge\.cloud\.infn\.it/key/\S+\s*")
+STAGE_IN_LIMIT = 2
+
+
+def atomic(path, value):
+    tmp = path.with_suffix(".tmp")
+    with tmp.open("w") as stream:
+        json.dump(value, stream, indent=2)
+        stream.write("\n")
+        stream.flush()
+        os.fsync(stream.fileno())
+    tmp.replace(path)
+    fd = os.open(path.parent, os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def read(path):
+    return json.loads(path.read_text())
+
+
+def ads(command, constraint, fields=FIELDS):
+    result = subprocess.run([command, "-constraint", constraint, "-attributes", fields, "-json"],
+                            capture_output=True, check=True, text=True, timeout=45)
+    rows = json.loads(result.stdout.strip() or "[]")
+    if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
+        raise ValueError("Unexpected scheduler response")
+    return rows
+
+
+def pilot_runs(rows):
+    if len(rows) < 8:
+        raise ValueError("Eight eligible runs are required")
+    # Include endpoints and change boundaries, then fill the largest sampling gaps.
+    selected = {0, len(rows)-1}
+    for i, (before, after) in enumerate(zip(rows, rows[1:]), 1):
+        if before["configuration_sha256"] != after["configuration_sha256"]:
+            if len(selected | {i-1, i}) <= 8:
+                selected.update((i-1, i))
+    while len(selected) < 8:
+        points = sorted(selected)
+        a, b = max(zip(points, points[1:]), key=lambda edge: edge[1]-edge[0])
+        selected.add((a+b)//2)
+    return [rows[i]["run"] for i in sorted(selected)]
+
+
+def resources(row):
+    # Reserve compressed input separately from the scaled byte-plane scratch cap.
+    gib = row["input_bytes"] / 2**30
+    cap = max(12, int(1.6*gib + .999))
+    return cap, int(gib + cap + 5.999)
+
+
+def prepare(directory, row, pilot, attempt, bundle):
+    directory.mkdir()
+    for name in ("source.tar.gz", "deps.tar.gz", "worker.sh"):
+        os.link(bundle / name, directory / name)
+    cap, disk = resources(row)
+    atomic(directory / "job.json", dict(record=row, pilot=pilot, attempt=attempt, scratch_limit_gib=cap))
+    atomic(directory / "run.json", row["config"])
+    commit = (bundle / "commit").read_text().strip()
+    if not re.fullmatch(r"[a-f0-9]{40}", commit):
+        raise ValueError("Invalid bundle commit")
+    (directory / "job.sub").write_text(f"""universe = vanilla
+executable = worker.sh
+arguments = {commit}
+output = stdout
+error = stderr
+log = condor.log
+request_cpus = 1
+request_memory = 2500MB
+request_disk = {disk}GB
+should_transfer_files = YES
+when_to_transfer_output = ON_EXIT
+transfer_input_files = source.tar.gz,deps.tar.gz,job.json,run.json
+transfer_output_files = results
+want_io_proxy = true
+use_oauth_services = t1
+t1_oauth_permissions = profile,email,openid,offline_access
++FlashV32Attempt = "{attempt}"
++FlashV32Staged = false
++FlashV32Run = {row["run"]}
+queue 1
+""")
+
+
+def submit(root, row, pilot, bundle):
+    run_dir = root / str(row["run"])
+    run_dir.mkdir(exist_ok=True)
+    state_path = run_dir / "state.json"
+    previous = read(state_path) if state_path.exists() else None
+    attempt = uuid.uuid4().hex
+    directory = run_dir / attempt
+    prepare(directory, row, pilot, attempt, bundle)
+    if previous:
+        atomic(run_dir / previous["attempt"] / "final_state.json", previous)
+    state = dict(attempt=attempt, run=row["run"], phase="submitting", started=time.time())
+    atomic(state_path, state)
+    result = subprocess.run(["condor_submit", "-spool", "job.sub"], cwd=directory,
+                            capture_output=True, text=True, timeout=90)
+    output = result.stdout + "\n" + result.stderr
+    match = re.search(r"1 job\(s\) submitted to cluster (\d+)\.", result.stdout)
+    if result.returncode or not match:
+        atomic(directory / "submit_error.json",
+               dict(returncode=result.returncode, stdout=result.stdout, stderr=result.stderr))
+        raise RuntimeError(f"Unconfirmed submission for run {row['run']}. See {directory}/submit_error.json")
+    state.update(phase="submitted", cluster=int(match[1]))
+    atomic(state_path, state)
+    print(f"accepted run {row['run']} as {state['cluster']}", flush=True)
+
+
+def validate_receipt(directory, state, pilot):
+    receipt = read(directory / "results/receipt.json")
+    identity = receipt["output"]
+    product = directory / "results/result.root"
+    if (receipt["run"] != state["run"] or receipt["attempt"] != state["attempt"]
+            or receipt["schema"] != "3.1+BurstV32" or product.stat().st_size != identity["bytes"]
+            or (pilot and receipt["checked_waveform_samples"] is None)):
+        raise ValueError("Receipt does not match attempt or validation requirements")
+    with product.open("rb") as stream:
+        sha = hashlib.sha256()
+        for block in iter(lambda: stream.read(8 << 20), b""):
+            sha.update(block)
+    if sha.hexdigest() != identity["sha256"]:
+        raise ValueError("Transferred ROOT digest mismatch")
+    return receipt
+
+
+def reconcile(root, state, queue, pilot):
+    path = root / str(state["run"]) / "state.json"
+    directory = path.parent / state["attempt"]
+    if state["phase"] in ("validated", "failed", "rejected"):
+        return False, False
+    jobs = queue.get(state["attempt"], [])
+    active = bool(jobs)
+    if not active:
+        jobs = ads("condor_history", f'{TAG} == "{state["attempt"]}"')
+    if not jobs:
+        error = directory / "submit_error.json"
+        if state["phase"] == "submitting" and "cluster" not in state and error.is_file():
+            result = read(error)
+            if result["returncode"] == 1 and AUTH.fullmatch(result["stdout"] + "\n" + result["stderr"]):
+                state.update(phase="rejected")
+                atomic(path, state)
+                return False, False
+        state.update(phase="ambiguous")
+        atomic(path, state)
+        return True, True
+    if len(jobs) != 1 or jobs[0]["ProcId"] != 0:
+        raise ValueError("Ambiguous attempt identity")
+    job, = jobs
+    if state.get("cluster", job["ClusterId"]) != job["ClusterId"]:
+        raise ValueError("Attempt matches an unexpected cluster")
+    status = job["JobStatus"]
+    state.update(cluster=job["ClusterId"], condor_status=status)
+    if status == 5:
+        state.update(phase="held", hold_reason=job.get("HoldReason"))
+    elif status in (3, 4):
+        state.update(phase="awaiting_validation")
+        atomic(path, state)
+        receipt_path = directory / "results/receipt.json"
+        if active and not receipt_path.is_file():
+            subprocess.run(["condor_transfer_data", str(job["ClusterId"])], cwd=directory,
+                           check=True, timeout=180)
+        if status == 3 or job.get("ExitBySignal") is True or (job.get("ExitCode") not in (0, None)):
+            state.update(phase="failed", exit_code=job.get("ExitCode"), finished=time.time())
+        elif receipt_path.is_file():
+            validate_receipt(directory, state, pilot)
+            state.update(phase="validated", finished=time.time())
+        else:
+            raise RuntimeError(f"Completed run {state['run']} has no validation receipt")
+        atomic(path, state)
+        return False, False
+    else:
+        state.update(phase="submitted")
+    atomic(path, state)
+    return True, job.get("FlashV32Staged") is not True
+
+
+def tick(root, rows, pilots, bundle, limit, dry):
+    queue = {}
+    for job in ads("condor_q", f"{TAG} isnt undefined"):
+        queue.setdefault(job[TAG], []).append(job)
+    paths = sorted(root.glob("*/state.json"))
+    states = {state["run"]: state for state in map(read, paths)}
+    unmanaged = set(queue) - {s["attempt"] for s in states.values()}
+    if unmanaged:
+        raise RuntimeError("Campaign-tagged jobs exist without corresponding local state")
+    active = staging = 0
+    for run, state in states.items():
+        used, transferring = reconcile(root, state, queue, run in pilots)
+        active += used
+        staging += transferring
+    counts = Counter(s["phase"] for s in states.values())
+    print("campaign", dict(counts), "active", active, "staging permits in use", staging, flush=True)
+    if counts["ambiguous"] or counts["held"] or counts["failed"]:
+        raise RuntimeError("Campaign paused for scheduler ambiguity, hold, or worker failure")
+    stage_a = any(states.get(run, {}).get("phase") != "validated" for run in pilots)
+    cap = 8 if stage_a else limit
+    if limit == 24 and not stage_a:
+        resources_available = ads("condor_status",
+                                  'State == "Unclaimed" && Cpus >= 1 && Memory >= 2500 && Disk >= 31457280',
+                                  "Name")
+        if len(resources_available) < 24:
+            cap = 16
+    pending = [row for row in rows if (not stage_a or row["run"] in pilots)
+               and states.get(row["run"], {}).get("phase", "new") in ("new", "rejected")]
+    if not dry:
+        if shutil.disk_usage(root).free < 15 * 2**30:
+            raise RuntimeError("Insufficient independent local product storage")
+        for row in pending[:max(0, min(cap-active, STAGE_IN_LIMIT-staging))]:
+            submit(root, row, row["run"] in pilots, bundle)
+    return counts["validated"] == len(rows)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("runtime", type=Path)
+    parser.add_argument("--wait", action="store_true")
+    parser.add_argument("--status", action="store_true", help="Read/reconcile without admitting more jobs")
+    parser.add_argument("--max-active", type=int, choices=(8, 16, 24), default=16)
+    args = parser.parse_args()
+    root = args.runtime.resolve()
+    rows = [r for r in read(root / "inventory.json")["runs"] if r["eligible"]]
+    if args.max_active == 24 and not (root / "stage-c-io-reviewed.json").is_file():
+        parser.error("24 jobs require a recorded Stage B scratch and archive-I/O review")
+    with (root / ".campaign.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        path = root / "pilot_runs.json"
+        if not path.exists():
+            atomic(path, pilot_runs(rows))
+        pilots = read(path)
+        while True:
+            if tick(root, rows, pilots, root / "bundle", args.max_active, args.status) or not args.wait or args.status:
+                return
+            time.sleep(20)
+
+
+if __name__ == "__main__":
+    main()

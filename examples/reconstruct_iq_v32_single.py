@@ -246,6 +246,7 @@ def main():
     parser.add_argument("--deferred-codec", choices=("byte-plane", "word"), default="byte-plane")
     parser.add_argument("--scratch-limit-gib", type=float, default=10.)
     parser.add_argument("--max-events", type=int)
+    parser.add_argument("--software-commit", help="Commit of the immutable worker source bundle")
     parser.add_argument("--trigger", type=float, default=6.)
     parser.add_argument("--split-pairs", type=json.loads,
                         default={mode: [2*i, 2*i+1] for i, mode in enumerate(MODES)})
@@ -260,7 +261,7 @@ def main():
         parser.error("--certify-reference requires --reference")
     args.dead_us, args.pre_us, args.post_us, args.coincidence_us = 8, 16, 24, 2
     args.retain = RETENTION
-    args.software_commit = subprocess.check_output(
+    args.software_commit = args.software_commit or subprocess.check_output(
         ["git", "-C", str(Path(__file__).resolve().parent), "rev-parse", "HEAD"], text=True).strip()
     identity = args.source.stat()
     wall, cpu = time.perf_counter(), time.process_time()

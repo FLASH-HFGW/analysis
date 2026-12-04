@@ -73,6 +73,7 @@ def main():
     parser.add_argument("--scratch-limit-gib", type=float, default=10.)
     parser.add_argument("--noise-directory", type=Path)
     parser.add_argument("--export-noise", type=Path)
+    parser.add_argument("--software-commit")
     args = parser.parse_args()
     if args.register_certificate and (args.reference is None or args.certificate is None):
         parser.error("registration requires --reference and --certificate")
@@ -100,7 +101,7 @@ def main():
                "--scratch-limit-gib", str(args.scratch_limit_gib), "--deferred-codec", args.deferred_codec]
     if ready:
         command.extend(("--reference", str(args.reference), "--certify-reference"))
-    for flag, path in (("--raw-url", args.raw_url), ("--noise-directory", args.noise_directory), ("--export-noise", args.export_noise)):
+    for flag, path in (("--raw-url", args.raw_url), ("--noise-directory", args.noise_directory), ("--export-noise", args.export_noise), ("--software-commit", args.software_commit)):
         if path is not None:
             command.extend((flag, str(path)))
     preflight = dict(wall_s=time.perf_counter()-wall, cpu_s=time.process_time()-cpu,
