@@ -49,10 +49,20 @@ def publish(directory, state, pilot):
     atomic(directory / "publication.json", publication)
 
 
+def scheduler_active(runtime):
+    with (runtime / ".campaign.lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return True
+    return False
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("runtime", type=Path)
     parser.add_argument("--limit", type=int, default=1)
+    parser.add_argument("--wait", action="store_true", help="Follow this finite campaign while its scheduler runs")
     args = parser.parse_args()
     if args.limit < 1:
         parser.error("Publication limit must be positive")
@@ -61,16 +71,20 @@ def main():
     pilots = set(read(args.runtime / "pilot_runs.json"))
     with (args.runtime / ".publish.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        pending = []
-        for state_path in sorted(args.runtime.glob("*/state.json")):
-            state = read(state_path)
-            directory = state_path.parent / state["attempt"]
-            if state["phase"] == "validated" and not (directory / "publication.json").is_file():
-                pending.append((state, directory))
-        for state, directory in pending[:args.limit]:
-            start = time.monotonic()
-            publish(directory, state, state["run"] in pilots)
-            print(f"Archived run {state['run']} in {time.monotonic()-start:.1f} s", flush=True)
+        while True:
+            pending = []
+            for state_path in sorted(args.runtime.glob("*/state.json")):
+                state = read(state_path)
+                directory = state_path.parent / state["attempt"]
+                if state["phase"] == "validated" and not (directory / "publication.json").is_file():
+                    pending.append((state, directory))
+            for state, directory in pending[:args.limit]:
+                start = time.monotonic()
+                publish(directory, state, state["run"] in pilots)
+                print(f"Archived run {state['run']} in {time.monotonic()-start:.1f} s", flush=True)
+            if not args.wait or (not pending and not scheduler_active(args.runtime)):
+                return
+            time.sleep(20)
 
 
 if __name__ == "__main__":
