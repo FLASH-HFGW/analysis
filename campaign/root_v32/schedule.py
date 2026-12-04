@@ -210,18 +210,24 @@ def reconcile(root, state, queue, pilot):
 
 def tick(root, rows, pilots, bundle, limit, dry):
     queue = {}
-    for job in ads("condor_q", f"{TAG} isnt undefined"):
+    for job in ads("condor_q", f"{TAG} isnt undefined", LEASE_FIELDS):
         queue.setdefault(job[TAG], []).append(job)
     paths = sorted(root.glob("*/state.json"))
     states = {state["run"]: state for state in map(read, paths)}
-    old_terminal = {read(p)["attempt"] for p in root.glob("*/*/final_state.json")}
-    unmanaged = set(queue) - {s["attempt"] for s in states.values()} - old_terminal
-    if any(job["JobStatus"] not in (3, 4) for a in old_terminal for job in queue.get(a, [])):
-        raise RuntimeError("An archived attempt was reactivated")
+    old_terminal = {s["attempt"]: s for s in map(read, root.glob("*/*/final_state.json"))}
+    unmanaged = set(queue) - {s["attempt"] for s in states.values()} - old_terminal.keys()
+    for attempt, old in old_terminal.items():
+        for job in queue.get(attempt, []):
+            if job["JobStatus"] not in (3, 4) and not (
+                    old.get("retired_expired_hold") and expired_held(job)):
+                raise RuntimeError("An archived attempt was reactivated")
     if unmanaged:
         raise RuntimeError("Campaign-tagged jobs exist without corresponding local state")
     active = staging = 0
     for run, state in states.items():
+        if state["phase"] == "retry_authorized" and state.get("retired_expired_hold"):
+            if not all(expired_held(j) for j in queue.get(state["attempt"], [])):
+                raise RuntimeError("An authorized expired attempt was reactivated")
         used, transferring = reconcile(root, state, queue, run in pilots)
         active += used
         staging += transferring
@@ -246,7 +252,9 @@ def tick(root, rows, pilots, bundle, limit, dry):
         if shutil.disk_usage(root).free < 15 * 2**30:
             raise RuntimeError("Insufficient independent local product storage")
         for row in pending[:max(0, min(cap-active, STAGE_IN_LIMIT-staging))]:
-            submit(root, row, row["run"] in pilots, bundle)
+            approved = root / "controlled_replacement.json"
+            excluded = read(approved)["excluded_hosts"] if approved.exists() else ()
+            submit(root, row, row["run"] in pilots, bundle, excluded)
     return counts["validated"] == len(rows)
 
 
@@ -316,6 +324,8 @@ def recover_one(root, rows, pilots, bundle, run, wait):
         if not all(re.fullmatch(r"[a-zA-Z0-9.-]+", host) for host in hosts):
             raise ValueError("Unexpected execute host name")
         atomic(journal, dict(run=run, original=state, original_classad=held[0], excluded_hosts=hosts))
+        state.update(retired_expired_hold=True)
+        atomic(path, state)
         submit(root, next(row for row in rows if row["run"] == run), True, bundle, hosts)
     while True:
         state = read(path)
@@ -336,11 +346,52 @@ def recover_one(root, rows, pilots, bundle, run, wait):
         time.sleep(20)
 
 
+def authorize_stage_a(root, pilots):
+    from publish import DESTINATION, MOUNT
+
+    journal = read(root / "controlled_replacement.json")
+    recovered_run = journal["run"]
+    state = read(root / str(recovered_run) / "state.json")
+    attempt_dir = root / str(recovered_run) / state["attempt"]
+    if state["phase"] != "validated" or not (attempt_dir / "v31_compatibility.json").is_file():
+        raise RuntimeError("Stage A requires successful replacement and exact v3.1 compatibility")
+    receipt = read(attempt_dir / "publication.json")
+    marker = DESTINATION / f"run{recovered_run:05d}" / state["attempt"] / "publication.json"
+    if not MOUNT.is_mount() or receipt != read(marker):
+        raise RuntimeError("Stage A requires a verified replacement publication")
+    original_path = root / str(recovered_run) / journal["original"]["attempt"] / "final_state.json"
+    original = read(original_path)
+    original_jobs = ads("condor_q", f'{TAG} == "{original["attempt"]}"', LEASE_FIELDS)
+    if len(original_jobs) != 1 or not expired_held(original_jobs[0]):
+        raise RuntimeError("The original replacement target is no longer conclusively retired")
+    old_states = []
+    for run in pilots:
+        if run == recovered_run:
+            continue
+        path = root / str(run) / "state.json"
+        old = read(path)
+        matches = ads("condor_q", f'{TAG} == "{old["attempt"]}"', LEASE_FIELDS)
+        history = ads("condor_history", f'{TAG} == "{old["attempt"]}"', LEASE_FIELDS)
+        directory = path.parent / old["attempt"]
+        if (len(matches) != 1 or history or matches[0]["ClusterId"] != old["cluster"]
+                or not expired_held(matches[0]) or (DESTINATION / f"run{run:05d}").exists()
+                or any((directory / name).exists() for name in
+                       ("publication.json", "results/receipt.json", "results/result.root"))):
+            raise RuntimeError(f"Run {run} has unresolved prior execution or publication")
+        old_states.append((path, old))
+    original["retired_expired_hold"] = True
+    atomic(original_path, original)
+    for path, old in old_states:
+        old.update(phase="retry_authorized", retired_expired_hold=True)
+        atomic(path, old)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("runtime", type=Path)
     parser.add_argument("--wait", action="store_true")
     parser.add_argument("--recover-one", type=int)
+    parser.add_argument("--resume-stage-a", action="store_true")
     parser.add_argument("--bundle", type=Path)
     parser.add_argument("--retry-bootstrap", type=int, action="append", default=[])
     parser.add_argument("--status", action="store_true", help="Read/reconcile without admitting more jobs")
@@ -360,6 +411,8 @@ def main():
         if args.recover_one is not None:
             recover_one(root, rows, pilots, bundle, args.recover_one, args.wait)
             return
+        if args.resume_stage_a:
+            authorize_stage_a(root, pilots)
         for run in args.retry_bootstrap:
             authorize_bootstrap_retry(root, run, bundle)
         while True:
