@@ -38,6 +38,28 @@ def match_epochs(settings, epochs):
                for p in PORTS for part in ("Real", "Imag"))
 
 
+def content_witness(record, side, boundary, stored, session, clock, epochs, arrays):
+    equality = {}
+    for p in PORTS:
+        trace_data = arrays[session["files"][p]["filename"]][:, 1:].ravel()
+        for index, part in enumerate(("Real", "Imag")):
+            values = np.asarray(stored.get(f"{p}cav_data{part}", []))
+            prefix = trace_data[index:index + len(values)]
+            equality[p + part] = bool(len(values) and np.array_equal(values, prefix))
+    grid = session["files"]["S22"]
+    nominal = (grid["grid_first_hz"] + grid["grid_last_hz"]) / 2
+    setpoint = stored.get(f"freq_mode{MODES.index(session['mode']) + 1}")
+    return dict(
+        id=session["id"], mode=session["mode"], group=record["group"],
+        run=record["run"], side=side, odb_sha256=boundary["sha256"],
+        clock=clock, trace_epochs=epochs, prefixes_match=equality,
+        all_prefixes_match=all(equality.values()),
+        complete_before_boundary=max(epochs.values()) < boundary["epoch"],
+        recorded_nominal_rf_hz=setpoint, sweep_center_hz=nominal,
+        setpoint_matches=setpoint == nominal,
+    )
+
+
 def array_witness(record, candidates, arrays):
     evidence = []
     errors = []
@@ -52,26 +74,8 @@ def array_witness(record, candidates, arrays):
                     errors.append(dict(run=record["run"], side=side, error="ODB SHA-256 disagrees with Phase B"))
                     continue
                 stored = json.loads(blob.rstrip(b"\0"))["Equipment"]["VNA"]["vnaCalib"]
-                for session, clock, epochs in matches:
-                    equality = {}
-                    for p in PORTS:
-                        trace_data = arrays[session["files"][p]["filename"]][:, 1:].ravel()
-                        for index, part in enumerate(("Real", "Imag")):
-                            values = np.asarray(stored.get(f"{p}cav_data{part}", []))
-                            prefix = trace_data[index:index + len(values)]
-                            equality[p + part] = bool(len(values) and np.array_equal(values, prefix))
-                    grid = session["files"]["S22"]
-                    nominal = (grid["grid_first_hz"] + grid["grid_last_hz"]) / 2
-                    setpoint = stored.get(f"freq_mode{MODES.index(session['mode']) + 1}")
-                    evidence.append(dict(
-                        id=session["id"], mode=session["mode"], group=record["group"],
-                        run=record["run"], side=side, odb_sha256=boundary["sha256"],
-                        clock=clock, trace_epochs=epochs, prefixes_match=equality,
-                        all_prefixes_match=all(equality.values()),
-                        complete_before_boundary=max(epochs.values()) < boundary["epoch"],
-                        recorded_nominal_rf_hz=setpoint, sweep_center_hz=nominal,
-                        setpoint_matches=setpoint == nominal,
-                    ))
+                evidence.extend(content_witness(record, side, boundary, stored, session, clock, epochs, arrays)
+                                for session, clock, epochs in matches)
     except (OSError, KeyError, ValueError, TypeError) as error:
         errors.append(dict(run=record["run"], error=str(error)))
     return evidence, errors

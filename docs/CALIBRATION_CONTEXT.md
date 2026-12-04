@@ -131,10 +131,8 @@ and configuration directories to produce the evidence tables.
 reproduce_baseline.py takes a fresh output directory and uses the
 original presentation dependencies and rendering functions.
 
-Phase C remains pending. Preserve the observed configuration boundaries
-when evaluating candidate calibrations and carry unresolved interior
-changes and acquisition selection forward. The original November
-deck and all fit results remain preserved.
+The Phase C audits below carry the observed configuration boundaries,
+unresolved interior changes and acquisition selection forward.
 
 ## Phase C measurement and association audit
 
@@ -237,3 +235,82 @@ are separate in `association_decisions.json`, `odb_witnesses.json`,
 The validation directory contains date and coverage tables, successive
 differences, the two timing hypotheses, and the f0, loaded-Q and fit
 diagnostic plots. No final presentation was generated.
+
+## Phase C archive refresh on 4 December 2026
+
+The dedicated calibration worktree now carries an incremental archive
+audit and an adaptive fit verification. The results are under
+`/home/mazzitel/HFGW/analysis-work/vna-phase-c-refresh-20261204/`.
+The 38 November TWPA results, three Run 680 FET references, and the
+existing 100 Phase C fit records remain in their original stores.
+
+The refresh hashed 660 files, found all previously inventoried
+basenames with their recorded digests, and identified 47 additional
+complete triplets from 155 additional traces. The 14 remaining traces
+are retained in five incomplete or ambiguous sets. No trace digest
+duplicates were observed. The adaptive fit validated 31 of the 47
+new triplets and flagged 16 TM010 fits for review. The adaptive
+cross-check of the original 100 Phase C triplets validated 61. The
+other 39 warrant review. See the [scientific change report](VNA_PHASE_C_CHANGE_REPORT.md).
+
+The new read-only logbook capture contains 4,061 runs and 49 explicit
+subrun groups. The 39 Phase B groups remain the historical comparison
+set. SubRun39 gained ten runs and SubRuns40–49 are newly documented.
+Across the eleven changed groups, 22 BOR and ten EOR snapshots
+matched the logbook times. Nine additional sessions have conditional
+links to SubRuns41–49. These links rely on array content, write epochs,
+and sweep setpoints. Thirty-eight sessions remain unassigned. Direct
+mode selection, RF routing at sweep time and unobserved interior
+configuration transitions remain open. The November presentation
+remains the validated presentation pending operational associations.
+
+The numerical method uses a common measured S12/S21 peak and its
+half-power width, bounds the resonance by the two crossings, and checks
+two windows and two coupling starts. It keeps the reference magnitude
+functions and relative residual weights. A fixed beta1 coordinate
+removes an exact scale degeneracy. Frequencies and loaded Q are
+invariant under this choice. Intrinsic Q and couplings from the fixed
+coordinate remain model diagnostics.
+
+### Regeneration commands
+
+The reference files are hash-checked. On ui.cloudcnaf, the local analysis
+environment used NumPy 2.0.2, iminuit 2.33.0, matplotlib and uproot. The
+temporary dependency paths below reflect that environment. Equivalent
+environments can supply the same versions. Use a fresh output directory.
+Reuse the frozen logbook for reproduction. To take a new read-only
+capture, run the Phase B capture command separately.
+
+```bash
+export PYTHONPATH="/tmp/vna-phase-c-fit:/tmp/flash-vna-presentation-deps:/tmp/vna-phase-b-uproot"
+work=/home/mazzitel/HFGW/analysis-work
+baseline="$work/vna-phase-c-20261202"
+phase_b="$work/vna-phase-b-20261202"
+frozen="$work/vna-phase-c-refresh-20261204"
+raw=/home/mazzitel/flash-data/data/LNF/calib
+root_archive=/home/mazzitel/flash-data/analysis/autoreco/Run3
+reference=/home/mazzitel/HFGW/worktrees/run2-run3-pilot/comparison/root-pilot
+regen=$(mktemp -d /tmp/vna-phase-c-regenerate.XXXXXXXX)
+refresh="$regen/refresh"
+
+PYTHONPATH="$PYTHONPATH:$reference/frontend-source" \
+  python3 -m unittest discover -s reporting/vna_phase_c
+python3 reporting/vna_phase_c/refresh.py \
+  "$work" "$reference" "$raw" "$baseline" "$refresh" \
+  --inventory-snapshot "$frozen/archive_inventory.json"
+cp "$frozen/logbook_readonly.json" "$refresh/"
+python3 reporting/vna_phase_c/associate.py "$phase_b" "$refresh"
+python3 reporting/vna_phase_c/live_links.py \
+  "$phase_b" "$refresh" "$refresh" "$root_archive" "$(dirname "$raw")" \
+  "$refresh/live_associations"
+python3 reporting/vna_phase_c/report_refresh.py \
+  "$baseline" "$refresh" "$refresh/report" --decisions "$refresh/live_associations"
+```
+
+Omit `--inventory-snapshot` to audit the directory as it exists at the
+time of execution. A fresh capture can be obtained with
+`PYTHONPATH=/cvmfs/mazzitel-personalrepo.infn.it/package/python3.9/site-packages /usr/bin/python3 reporting/vna_phase_b/capture_logbook.py OUTPUT.json`.
+Raw paths, file digests, time provenance, fit trials and ODB snapshot
+digests are preserved in the refresh directory. A missing ROOT product
+can later acquire an EOR snapshot. Operational re-audits can therefore
+add evidence even with a fixed measurement inventory and logbook.
