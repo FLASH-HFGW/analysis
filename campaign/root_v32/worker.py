@@ -9,6 +9,7 @@ import time
 import uproot
 
 from inventory import bor
+from resource_probe import Probe
 from iq_root import load_root
 from run3_storage import ENDPOINT, RAW, download_raw, gfal
 from run_iq_v32_experimental import file_identity
@@ -24,6 +25,9 @@ def main():
     uri = f"{ENDPOINT}/{RAW}/{raw.name}"
     start = time.monotonic()
     stage = "stage-in"
+    probe = Probe(target)
+    probe.phase(stage)
+    probe.thread.start()
     try:
         # Fail before touching Tier-1 if the scheduler cannot account for this transfer.
         previous_stage = subprocess.check_output(
@@ -37,12 +41,14 @@ def main():
         subprocess.run([chirp, "set_job_attr", "FlashV32Staged", "true"], check=True, timeout=30)
         stage_seconds = time.monotonic() - start
         stage = "reconstruct"
+        probe.phase(stage)
         output = Path("result.root")
         command = ["/usr/bin/python3.9", "source/examples/run_iq_v32_experimental.py", str(raw), str(output),
                    "run.json", "--expected-adler32", checksum, "--raw-url", uri,
                    "--software-commit", commit, "--scratch-limit-gib", str(job["scratch_limit_gib"])]
         metrics = json.loads(subprocess.check_output(command, text=True))
         stage = "validate"
+        probe.phase(stage)
         with uproot.open(output) as product:
             baseline = load_root(product)
             burst = product["BurstV32"]
@@ -58,9 +64,11 @@ def main():
                 raise ValueError("Extension count differs from producer receipt")
             waveform_words = None
             if job["pilot"]:
+                probe.phase("waveform-audit")
                 from validate_iq_v32_retention import check_midas
                 intervals = burst["snippets"].arrays(library="np")
                 waveform_words = check_midas(raw, baseline, burst["adc"], intervals)
+        probe.phase("output-checksum")
         identity = file_identity(output)
         output.rename(target / "result.root")
         (target / "receipt.json").write_text(json.dumps(dict(
@@ -71,6 +79,8 @@ def main():
     except BaseException:
         (target / "failed_stage").write_text(stage + "\n")
         raise
+    finally:
+        probe.finish()
 
 
 if __name__ == "__main__":

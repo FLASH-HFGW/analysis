@@ -230,6 +230,12 @@ def noise_state(root, models, args):
     return state, chosen, info
 
 
+def record_worker_phase(name):
+    marker = os.environ.get("FLASH_V32_PHASE_FILE")
+    if marker:
+        Path(marker).write_text(name)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for key in ("source", "output", "config"):
@@ -300,6 +306,7 @@ def main():
                                                               models, profile, spool, inherited, measured)
                     else:
                         adc = DeferredADC(temp/"deferred.zst", int(args.scratch_limit_gib*2**30), args.deferred_codec)
+                        record_worker_phase("native-reconstruction")
                         quality = baseline(args.source, hdf, args, adc.append, reference)
                     baseline_wall = time.perf_counter()-phase
                     hdf_bytes = hdf.stat().st_size
@@ -331,6 +338,7 @@ def main():
                             (row["segment"], row["received_index"], row["samples"]) for row in timing
                         ]:
                             raise ValueError("deferred frames differ from accepted event inventory")
+                        record_worker_phase("deferred-adc-replay")
                         catalog = scan(None, timing, meta, stats, models, fs, args, profile,
                                        decoded=adc.replay(scratch.tell), candidate_spool=spool,
                                        inherited=inherited, measured=measured)
@@ -345,6 +353,7 @@ def main():
                     threshold, matched, diagnostic, scale = catalog
                     bounds = segment_bounds(timing)
                     phase = time.perf_counter()
+                    record_worker_phase("catalog-association")
                     tags, coinc, bg, cross = associations(threshold, matched, round(2e-6*fs), bounds, fs)
                     tiers = threshold_coincidences(threshold, bounds, fs)
                     profile["coincidence_s"] = time.perf_counter()-phase
@@ -355,12 +364,14 @@ def main():
                         raise ValueError("waveform requests cover the entire acquisition")
                     finalize_s = time.perf_counter()-phase
                     phase = time.perf_counter()
+                    record_worker_phase("native-root-serialization")
                     convert(hdf, root, "zstd", native=True)
                     baseline_root_write_s = time.perf_counter()-phase
                     phase = time.perf_counter()
                     validate_roundtrip(hdf, root)
                     count = validate_baseline(root, reference)
                     baseline_check_s = time.perf_counter()-phase
+                    record_worker_phase("burst-extension-serialization")
                     counts = write_extension(root, None, timing, meta, scale, models, args,
                                              (threshold, matched, diagnostic, tags, coinc, bg,
                                               cross, intervals, refs), profile, spool, tiers)

@@ -103,3 +103,43 @@ The queue and history snapshot is in
 `diagnosis-8684.KhsqA3Vt/` under the campaign runtime. The existing
 single-job controller retains responsibility for validating and
 publishing any returned result. Stage A admission remains closed.
+
+## Memory audit at 17:22 CET
+
+Cluster 8684 requested 4,096 MiB and received a 4,224 MiB slot. Its
+last raw RSS sample was 3,974,152 KiB, about 3,881 MiB. Condor exposed
+no memory-limit hold or OOM event. The eight original user logs
+record 658–1,952 MB of memory use against 2,560 MB allocated.
+Those are last reported samples, and the per-job and host OOM
+counters were unavailable. Request the execute-point cgroup memory
+limit, peak, OOM counters, and kernel log for offload-15388 at
+17:08:25 CET and for the four original paired disconnects.
+
+The deferred ADC cache reads and decompresses one frame at a time.
+The replay keeps event-sized buffers, while threshold, coincidence
+and serialization catalogs can grow with the full run. The waveform
+audit also retained the entire six-channel ADC tree in memory before
+independently decoding MIDAS. The audit now reads only the stored
+ADC interval needed for each MIDAS block and compares the same
+samples bit for bit. The evidence cannot assign 8684's last RSS to
+a specific processing phase.
+
+The next worker bundle can record phase timing, sampled process-tree
+RSS, allocated scratch bytes and accessible cgroup v2 memory counters
+in results/resources.json. It samples every two seconds and allocates
+no data-sized telemetry arrays. Process-tree RSS can count shared
+pages more than once. Scratch sampling can miss brief peaks and
+tracks visible allocated files. The producer's existing exact cache
+and spool accounting remains available in the reconstruction receipt.
+
+At the checkpoint, 8684 was still reconnecting, with no history entry,
+returned output or publication. The pool advertised a maximum slot
+memory of 6,000 MiB and no slot suitable for an 8,192 MiB request.
+A future controlled attempt requires conclusive termination and output
+reconciliation for 8684 plus a compatible slot with at least 8,192
+MiB RAM and the existing 29 GiB scratch reservation. No replacement
+was submitted. The scope remains one reconstruction with full native
+ROOT comparison and the independent waveform audit.
+
+Evidence is in the campaign runtime under
+memory-audit-8684.f9HADS2Z.

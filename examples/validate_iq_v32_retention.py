@@ -65,7 +65,6 @@ def same_adc(first, second, intervals):
 def check_midas(source, root, adc, waveform):
     """Independently verify all retained words against the staged MIDAS banks."""
     starts, stops = waveform["start"], waveform["stop"]
-    data = adc.arrays(CHANNELS, library="np")
     timing = root["timing/digitizer_events"][:]
     count = 0
     profile = dict(raw_read_s=0., decode_s=0.)
@@ -73,14 +72,22 @@ def check_midas(source, root, adc, waveform):
         stop = start+raw.shape[1]
         lo = np.searchsorted(stops, start, side="right")
         hi = np.searchsorted(starts, stop)
+        if lo == hi:
+            continue
+        offsets = waveform["adc_offset"]
+        first = int(offsets[lo] + max(start, starts[lo]) - starts[lo])
+        last = int(offsets[hi-1] + min(stop, stops[hi-1]) - starts[hi-1])
+        data = adc.arrays(CHANNELS, entry_start=first, entry_stop=last,
+                          library="np", array_cache=None)
         for row in range(lo, hi):
             if waveform["segment"][row] != segment:
                 raise ValueError("snippet crosses a continuity boundary")
             a, b = max(start, starts[row]), min(stop, stops[row])
-            offset = waveform["adc_offset"][row]+a-starts[row]
+            offset = offsets[row]+a-starts[row]-first
+            length = b - a
             for i, key in enumerate(CHANNELS):
-                np.testing.assert_array_equal(raw[i, a-start:b-start], data[key][offset:offset+b-a])
-            count += b-a
+                np.testing.assert_array_equal(raw[i, a-start:b-start], data[key][offset:offset+length])
+            count += length
     if count != adc.num_entries:
         raise ValueError("MIDAS readback did not check all stored samples")
     return int(count)
