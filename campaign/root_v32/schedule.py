@@ -114,7 +114,8 @@ def submit(root, row, pilot, bundle):
     prepare(directory, row, pilot, attempt, bundle)
     if previous:
         atomic(run_dir / previous["attempt"] / "final_state.json", previous)
-    state = dict(attempt=attempt, run=row["run"], phase="submitting", started=time.time())
+    state = dict(attempt=attempt, run=row["run"], phase="submitting", started=time.time(),
+                 bootstrap_retry=bool(previous and previous.get("bootstrap_retry")))
     atomic(state_path, state)
     result = subprocess.run(["condor_submit", "-spool", "job.sub"], cwd=directory,
                             capture_output=True, text=True, timeout=90)
@@ -149,7 +150,7 @@ def validate_receipt(directory, state, pilot):
 def reconcile(root, state, queue, pilot):
     path = root / str(state["run"]) / "state.json"
     directory = path.parent / state["attempt"]
-    if state["phase"] in ("validated", "failed", "rejected"):
+    if state["phase"] in ("validated", "failed", "rejected", "retry_authorized"):
         return False, False
     jobs = queue.get(state["attempt"], [])
     active = bool(jobs)
@@ -203,7 +204,10 @@ def tick(root, rows, pilots, bundle, limit, dry):
         queue.setdefault(job[TAG], []).append(job)
     paths = sorted(root.glob("*/state.json"))
     states = {state["run"]: state for state in map(read, paths)}
-    unmanaged = set(queue) - {s["attempt"] for s in states.values()}
+    old_terminal = {read(p)["attempt"] for p in root.glob("*/*/final_state.json")}
+    unmanaged = set(queue) - {s["attempt"] for s in states.values()} - old_terminal
+    if any(job["JobStatus"] not in (3, 4) for a in old_terminal for job in queue.get(a, [])):
+        raise RuntimeError("An archived attempt was reactivated")
     if unmanaged:
         raise RuntimeError("Campaign-tagged jobs exist without corresponding local state")
     active = staging = 0
@@ -224,7 +228,7 @@ def tick(root, rows, pilots, bundle, limit, dry):
         if len(resources_available) < 24:
             cap = 16
     pending = [row for row in rows if (not stage_a or row["run"] in pilots)
-               and states.get(row["run"], {}).get("phase", "new") in ("new", "rejected")]
+               and states.get(row["run"], {}).get("phase", "new") in ("new", "rejected", "retry_authorized")]
     if not dry:
         if shutil.disk_usage(root).free < 15 * 2**30:
             raise RuntimeError("Insufficient independent local product storage")
@@ -233,10 +237,35 @@ def tick(root, rows, pilots, bundle, limit, dry):
     return counts["validated"] == len(rows)
 
 
+def authorize_bootstrap_retry(root, run, bundle):
+    path = root / str(run) / "state.json"
+    state = read(path)
+    if state["phase"] != "failed" or state["exit_code"] != 1 or state.get("bootstrap_retry"):
+        raise ValueError(f"Run {run} has no eligible bootstrap failure")
+    directory = path.parent / state["attempt"]
+    error = (directory / "stderr").read_text()
+    if "PermissionError: [Errno 13] Permission denied: ''" not in error or (
+            directory / "results/result.root").exists():
+        raise ValueError(f"Run {run} lacks the known pre-reconstruction failure evidence")
+    if os.stat(directory / "source.tar.gz").st_ino == os.stat(bundle / "source.tar.gz").st_ino:
+        raise ValueError("Retry requires a corrected source bundle")
+    constraint = f'{TAG} == "{state["attempt"]}"'
+    queue = ads("condor_q", constraint)
+    history = ads("condor_history", constraint)
+    jobs = queue or history
+    if (len(jobs) != 1 or any(job["JobStatus"] != 4 or job["ExitCode"] != 1 for job in queue + history)
+            or jobs[0]["ClusterId"] != state["cluster"]):
+        raise ValueError("Previous cluster is not conclusively complete and failed")
+    state.update(phase="retry_authorized", bootstrap_retry=True)
+    atomic(path, state)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("runtime", type=Path)
     parser.add_argument("--wait", action="store_true")
+    parser.add_argument("--bundle", type=Path)
+    parser.add_argument("--retry-bootstrap", type=int, action="append", default=[])
     parser.add_argument("--status", action="store_true", help="Read/reconcile without admitting more jobs")
     parser.add_argument("--max-active", type=int, choices=(8, 16, 24), default=16)
     args = parser.parse_args()
@@ -250,8 +279,11 @@ def main():
         if not path.exists():
             atomic(path, pilot_runs(rows))
         pilots = read(path)
+        bundle = (args.bundle or root / "bundle").resolve()
+        for run in args.retry_bootstrap:
+            authorize_bootstrap_retry(root, run, bundle)
         while True:
-            if tick(root, rows, pilots, root / "bundle", args.max_active, args.status) or not args.wait or args.status:
+            if tick(root, rows, pilots, bundle, args.max_active, args.status) or not args.wait or args.status:
                 return
             time.sleep(20)
 

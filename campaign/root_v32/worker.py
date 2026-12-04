@@ -38,7 +38,7 @@ def main():
         stage_seconds = time.monotonic() - start
         stage = "reconstruct"
         output = Path("result.root")
-        command = [sys.executable, "source/examples/run_iq_v32_experimental.py", str(raw), str(output),
+        command = ["/usr/bin/python3.9", "source/examples/run_iq_v32_experimental.py", str(raw), str(output),
                    "run.json", "--expected-adler32", checksum, "--raw-url", uri,
                    "--software-commit", commit, "--scratch-limit-gib", str(job["scratch_limit_gib"])]
         metrics = json.loads(subprocess.check_output(command, text=True))

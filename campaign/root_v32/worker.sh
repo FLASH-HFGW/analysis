@@ -24,4 +24,4 @@ fi
 if [[ -z "$chirp" && -n ${_CONDOR_CHIRP_CONFIG:-} && -n ${_CONDOR_SCRATCH_DIR:-} ]]; then
     chirp=/usr/bin/condor_chirp
 fi
-python3.9 source/campaign/root_v32/worker.py "$chirp" "$1"
+/usr/bin/python3.9 source/campaign/root_v32/worker.py "$chirp" "$1"
