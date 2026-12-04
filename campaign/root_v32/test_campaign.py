@@ -25,6 +25,13 @@ class SchedulerTest(unittest.TestCase):
         queue[self.attempt][0]["FlashV32Staged"] = True
         self.assertEqual(reconcile(self.root, self.state, queue, True), (True, False))
 
+    def test_disconnected_worker_keeps_identity_and_active_slot(self):
+        queue = {self.attempt: [dict(ClusterId=8, ProcId=0, JobStatus=2, FlashV32Staged=True,
+                                     JobDisconnectedDate=12, JobCurrentReconnectAttempt=2)]}
+        self.assertEqual(reconcile(self.root, self.state, queue, True), (True, False))
+        self.assertEqual(self.state["phase"], "reconnecting")
+        self.assertEqual(self.state["cluster"], 8)
+
     def test_empty_history_without_positive_rejection_is_ambiguous(self):
         with patch("schedule.ads", return_value=[]):
             self.assertEqual(reconcile(self.root, self.state, {}, True), (True, True))

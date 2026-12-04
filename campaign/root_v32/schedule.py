@@ -14,7 +14,8 @@ import uuid
 
 HERE = Path(__file__).resolve().parent
 TAG = "FlashV32Attempt"
-FIELDS = "ClusterId,ProcId,JobStatus,ExitCode,ExitBySignal,HoldReason,FlashV32Attempt,FlashV32Staged"
+FIELDS = ("ClusterId,ProcId,JobStatus,ExitCode,ExitBySignal,HoldReason,FlashV32Attempt,"
+          "FlashV32Staged,JobDisconnectedDate,JobCurrentReconnectAttempt")
 AUTH = re.compile(r"Submitting job\(s\)\s+Hellow, [^\n]+\.\s+Please visit: "
                   r"https://condor\.psge\.cloud\.infn\.it/key/\S+\s*")
 STAGE_IN_LIMIT = 2
@@ -88,7 +89,7 @@ output = stdout
 error = stderr
 log = condor.log
 request_cpus = 1
-request_memory = 2500MB
+request_memory = 4GB
 request_disk = {disk}GB
 should_transfer_files = YES
 when_to_transfer_output = ON_EXIT
@@ -192,8 +193,13 @@ def reconcile(root, state, queue, pilot):
             raise RuntimeError(f"Completed run {state['run']} has no validation receipt")
         atomic(path, state)
         return False, False
+    elif status == 2 and job.get("JobCurrentReconnectAttempt", 0) > 0:
+        state.update(phase="reconnecting", disconnected_since=job.get("JobDisconnectedDate"),
+                     reconnect_attempts=job["JobCurrentReconnectAttempt"])
     else:
         state.update(phase="submitted")
+        state.pop("disconnected_since", None)
+        state.pop("reconnect_attempts", None)
     atomic(path, state)
     return True, job.get("FlashV32Staged") is not True
 
@@ -219,11 +225,14 @@ def tick(root, rows, pilots, bundle, limit, dry):
     print("campaign", dict(counts), "active", active, "staging permits in use", staging, flush=True)
     if counts["ambiguous"] or counts["held"] or counts["failed"]:
         raise RuntimeError("Campaign paused for scheduler ambiguity, hold, or worker failure")
+    if counts["reconnecting"]:
+        print("Waiting for Condor starter reconnection without admitting more jobs.", flush=True)
+        return False
     stage_a = any(states.get(run, {}).get("phase") != "validated" for run in pilots)
     cap = 8 if stage_a else limit
     if limit == 24 and not stage_a:
         resources_available = ads("condor_status",
-                                  'State == "Unclaimed" && Cpus >= 1 && Memory >= 2500 && Disk >= 31457280',
+                                  'State == "Unclaimed" && Cpus >= 1 && Memory >= 4096 && Disk >= 31457280',
                                   "Name")
         if len(resources_available) < 24:
             cap = 16
