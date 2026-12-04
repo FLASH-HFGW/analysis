@@ -23,6 +23,21 @@ def counts(tree, fields):
     return Counter(zip(*(columns[field].tolist() for field in fields)))
 
 
+def end_configuration(baseline, inventory):
+    payload = baseline["odb/EOR/0"][:].tobytes()
+    equipment = json.loads(payload.rstrip(b"\0"))["Equipment"]
+    variables = equipment["LocalOscill"]["Variables"]
+    switches = equipment.get("CryoSwitch", {}).get("Variables", {})
+    transitions = {}
+    for key, current in (("lo", variables), ("switches", switches)):
+        changed = {field: [before, current.get(field)]
+                   for field, before in inventory["settings"][key].items()
+                   if current.get(field) != before}
+        if changed:
+            transitions[key] = changed
+    return transitions
+
+
 def measurement(path, inventory):
     with uproot.open(path) as file:
         baseline = load_root(file)
@@ -64,6 +79,7 @@ def measurement(path, inventory):
         background = burst["accidentals"].arrays(library="np")
         threshold_background = burst["threshold_background"].arrays(library="np")
         return rows, dict(run=inventory["run"], coincidence_multiplicity=by_multiplicity,
+                          BOR_EOR_configuration_changes=end_configuration(baseline, inventory),
                           accidentals={k: v.tolist() for k, v in background.items()},
                           threshold_background={k: v.tolist() for k, v in threshold_background.items()},
                           digitizer_duration_s=float(exposure))
