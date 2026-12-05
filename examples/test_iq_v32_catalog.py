@@ -6,7 +6,7 @@ import numpy as np
 
 from iq_threshold_coincidences import threshold_coincidences
 from iq_v32_catalog import EPISODE, MATCHED, Rows, association, retained_intervals, threshold_association
-from reconstruct_iq_v32 import RETENTION, associations, snippets
+from reconstruct_iq_v32 import RETENTION, WAVEFORM_POLICIES, associations, snippets
 
 
 class CatalogRegression(unittest.TestCase):
@@ -47,7 +47,7 @@ class CatalogRegression(unittest.TestCase):
             self.assertEqual(list(pairs), expected[1])
             self.assertEqual(list(clusters), expected[2])
             self.assertEqual(shifts, expected[3])
-            for retention in (RETENTION, ("all-threshold",), ()):
+            for retention in (RETENTION, WAVEFORM_POLICIES["COMPACT"], ("all-threshold",), ()):
                 intervals, refs = retained_intervals(scratch, e, m, bounds, 1, 2, retention, tag, coinc)
                 self.addCleanup(intervals.close)
                 old_intervals, old_refs = snippets(episodes, matched, bounds, 1, 2, retention, old_tag, old_coinc)

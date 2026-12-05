@@ -29,7 +29,7 @@ def compare_branch(old, new, path):
         raise ValueError(f"BurstV32 basket entries differ at {path}")
 
 
-def compare(reference, candidate):
+def compare(reference, candidate, *, allow_scratch_peak_change=False):
     with uproot.open(reference) as before, uproot.open(candidate) as after:
         for file in (before, after):
             if json.loads(str(file["__iq_schema__"]))["product_schema"] != "3.1":
@@ -49,7 +49,15 @@ def compare(reference, candidate):
                 continue
             x, y = a[path], b[path]
             if kind == "TObjString":
-                if str(x) != str(y):
+                before_text, after_text = str(x), str(y)
+                if allow_scratch_peak_change and path == "reconstruction":
+                    before_doc, after_doc = json.loads(before_text), json.loads(after_text)
+                    before_doc.pop("adc_scratch_peak")
+                    after_doc.pop("adc_scratch_peak")
+                    identical = before_doc == after_doc
+                else:
+                    identical = before_text == after_text
+                if not identical:
                     raise ValueError(f"BurstV32 metadata differs at {path}")
                 metadata.append(path)
                 continue
@@ -71,8 +79,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("reference", type=Path)
     parser.add_argument("candidate", type=Path)
+    parser.add_argument("--allow-scratch-peak-change", action="store_true",
+                        help="Allow the recorded ADC scratch peak to differ from a repacked reference")
     args = parser.parse_args()
-    print(json.dumps(compare(args.reference, args.candidate), indent=2))
+    print(json.dumps(compare(args.reference, args.candidate,
+                             allow_scratch_peak_change=args.allow_scratch_peak_change), indent=2))
 
 
 if __name__ == "__main__":

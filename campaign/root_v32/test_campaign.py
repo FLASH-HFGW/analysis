@@ -1,3 +1,4 @@
+import hashlib
 import json
 from pathlib import Path
 import subprocess
@@ -5,7 +6,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from schedule import expired_held, pilot_runs, reconcile
+from schedule import expired_held, pilot_runs, reconcile, validate_receipt
 
 
 class SchedulerTest(unittest.TestCase):
@@ -82,6 +83,22 @@ class SchedulerTest(unittest.TestCase):
             self.assertEqual(reconcile(self.root, self.state, {}, True), (False, False))
         validate.assert_called_once()
         self.assertEqual(self.state["phase"], "validated")
+
+    def test_compact_attempt_requires_explicit_matching_worker_policy(self):
+        results = self.directory / "results"
+        results.mkdir()
+        (results / "result.root").write_bytes(b"test product")
+        receipt = dict(run=self.state["run"], attempt=self.attempt, schema="3.1+BurstV32",
+                       output=dict(bytes=12, sha256=hashlib.sha256(b"test product").hexdigest()))
+        receipt_path = results / "receipt.json"
+        receipt_path.write_text(json.dumps(receipt))
+        self.assertEqual(validate_receipt(self.directory, self.state, False), receipt)
+        (self.directory / "job.json").write_text(json.dumps(dict(waveform_policy="COMPACT")))
+        with self.assertRaisesRegex(ValueError, "differs from requested COMPACT"):
+            validate_receipt(self.directory, self.state, False)
+        receipt["metrics"] = {"reconstruction": {"waveform_policy": "COMPACT"}}
+        receipt_path.write_text(json.dumps(receipt))
+        self.assertEqual(validate_receipt(self.directory, self.state, False), receipt)
 
     def test_pilot_covers_configuration_transition_and_endpoints(self):
         rows = [dict(run=r, configuration_sha256=str(r >= 5001)) for r in range(5000, 5206) if r != 5072]

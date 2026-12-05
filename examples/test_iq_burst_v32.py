@@ -8,9 +8,10 @@ from unittest.mock import patch
 import numpy as np
 from scipy.signal import lfilter
 
+from iq_candidate_spool import CandidateSpool
 from iq_burst_filter import Episodes, ImpulseFilter, MODES, coincidences
 from read_iq_burst_v32 import read_snippet
-from reconstruct_iq_v32 import scan, snippets, snippets_from_spool, spool_blocks
+from reconstruct_iq_v32 import WAVEFORM_POLICIES, scan, snippets, snippets_from_spool, spool_blocks
 
 
 class BurstTest(unittest.TestCase):
@@ -97,6 +98,36 @@ class BurstTest(unittest.TestCase):
                                   [(0, 1, 10)], {0: (0, 20)}, 3, 6, ("matched", "all-threshold"))
         self.assertEqual(intervals, [(0, 5, 17)])
         self.assertEqual(refs, [[0, 0], [0]])
+
+    def test_compact_spool_preserves_a_high_episode_across_blocks_and_matched_padding(self):
+        size = 32768
+        data = np.zeros((6, 2 * size), dtype=np.int16)
+        data[0, 1000:1100] = 4
+        data[0, size-100:size+500] = 6
+        data[0, size-2] = 8
+        scale = 2000 * (0.002 / 65535)
+        metadata = dict(pairs_json=json.dumps({mode: [2*i, 2*i+1] for i, mode in enumerate(MODES)}),
+                        bor_settings_json=json.dumps({"Channel_range_mV": [2000]*6}))
+        stats = {mode: dict(ac_rms_V=scale, mean_I_V=0, mean_Qhardware_V=0) for mode in MODES}
+        with tempfile.TemporaryFile() as backing, patch("reconstruct_iq_v32.ImpulseFilter") as model:
+            model.return_value.radius = 16
+            model.return_value.search.side_effect = lambda z, lo, *args: [(lo, 8., 1.+0j, 0.)]
+            profile = dict.fromkeys(("threshold_s", "filter_s", "spool_write_s", "spool_fetch_s"), 0.)
+            spool = CandidateSpool(backing, 80, 120, profile)
+            args = Namespace(dead_us=8, trigger=6, retain=WAVEFORM_POLICIES["COMPACT"])
+            threshold, matched, _, _ = scan(
+                None, None, metadata, stats, {mode: (0, 1.) for mode in MODES},
+                5e6, args, profile, candidate_spool=spool,
+                decoded=iter(((0, 0, data[:, :size]), (0, size, data[:, size:]))),
+            )
+            intervals, refs = snippets(threshold, matched, {0: (0, 2*size)}, 80, 120, args.retain)
+            self.assertTrue(any(row[2] == 3 and row[3] == 1000 for row in threshold))
+            self.assertTrue(all(ref >= 0 for ref in refs[1]))
+            self.assertTrue(any(lo < size < hi and hi >= size+500 for _, lo, hi in intervals))
+            self.assertFalse(any(lo <= 1000 < hi for lo, hi, _ in spool.index))
+            actual = np.concatenate(list(spool.fetch(intervals)), axis=1)
+            wanted = np.concatenate([data[:, lo:hi] for _, lo, hi in intervals], axis=1)
+            np.testing.assert_array_equal(actual, wanted)
 
     def test_selective_retention(self):
         threshold = [(0, mode, cut, pos, pos+1, pos, 9.)
