@@ -143,3 +143,51 @@ ROOT comparison and the independent waveform audit.
 
 Evidence is in the campaign runtime under
 memory-audit-8684.f9HADS2Z.
+
+## Cluster 8765 output transfer on 5 December 2026
+
+The bounded-memory Run 05001 job started at 12:42:02 CET on
+`slot1_1@offload-920.condor.psge.cloud.infn.it` and began output transfer
+at 13:22:33 CET. At 13:22:44 it entered HOLD 33/0 after the transfer
+hit 1,024 MiB. The execute-side ClassAd reports exit code zero, with
+one start and zero schedd completions. No starter disconnect was
+recorded. The recovered phase telemetry reached the waveform audit
+and output checksum. Peak sampled process-tree RSS was 1,528,752 KiB.
+
+The live schedd reports MAX_TRANSFER_OUTPUT_MB=1024. The job had no
+MaxTransferOutputMB override. Re-downloading the held spool recovered the
+full user event log and resources.json. It yielded 1,073,740,028 bytes
+of result.root, with empty receipt and exit-code files. The ROOT header
+declares end offset 1,924,704,304, leaving 850,964,276 bytes missing.
+The SHA-256 of the transferred prefix is
+`3bc1819e5864ea8ff1734fb1094d9a3f1ad539309d3c14c593c12c7cb6eb131e`.
+It is a diagnostic checksum only. No campaign output or experimental
+publication existed elsewhere. Condor SSH refused the held job.
+
+Administrator recovery request. Preserve and inspect
+`/offload/execute/dir_3662512/scratch/results/` on offload-920 and any
+retained output sandbox for 8765.0. If the execute sandbox survives,
+return its complete result.root, receipt.json, exit_code, resources.json
+and worker logs through an approved recovery channel. Preserve the
+scheduler record and keep the original job on hold pending reconciliation.
+The submit-side prefix cannot support exact validation or publication.
+The execute-side sandbox lifetime and recoverability require site
+confirmation before deciding whether recomputation is necessary.
+
+The submit generator now emits `max_transfer_output_mb = 4096`.
+The actual replacement descriptor dry run emits MaxTransferOutputMB=4096,
+RequestCpus=1, RequestMemory=4608 and RequestDisk=33554432 KiB.
+The surviving header indicates a ROOT of about 1,835.5 MiB. The full
+local benchmark's receipt, resource log and exit marker totaled 4,341
+bytes, exclusive of ROOT, with empty stdout and stderr. The requested
+4,096 MiB total sandbox budget therefore has over 2 GiB of headroom
+for measured artifacts on this run. Live site enforcement of the
+override still needs a controlled transfer.
+
+Evidence and the unsubmitted descriptor are under
+`validation-bounded.mQLvvX5f/` in the campaign runtime. The CPU audit
+there records that official ROOT v3.1 Run 05001 cluster 8514 used one
+CPU and the validated cold v3.2 producer uses one processing worker.
+The separate three-mode generic noise-job path is outside that producer.
+The v3.2 replacement descriptor retains its measured one-worker resource
+profile. Stage A admission remains closed.
