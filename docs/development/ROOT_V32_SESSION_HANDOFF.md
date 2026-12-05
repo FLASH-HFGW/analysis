@@ -67,7 +67,7 @@ any retry.
 1. **Done** Complete bounded-memory optimization and preserve the validated reference and output.
 2. **Partial** Reconcile 8765 and correct output transfer. Live checks verified the HOLD and incomplete spool. The corrected audit and 4,096 MiB descriptor passed. Administrator recovery remains open and live transfer is pending.
 3. **Done for the current path** Keep one processing worker and one requested CPU. Defer further CPU optimization.
-4. **Pending** Complete one verified HTCondor reconstruction and experimental publication. A single Run 05001 replacement passed read-only preflight and awaits authorization.
+4. **In progress** Complete one verified HTCondor reconstruction and experimental publication. The authorized single Run 05001 replacement is cluster 8766.0.
 5. **Pending** Study storage optimization. Preserve all 3/5/7-RMS catalogs and evaluate omitting waveforms selected exclusively by 3-RMS coincidences.
 6. **Pending** Resume Stage A gradually for Runs 05000–05205 after verified publication and approval. Admission remains closed.
 7. **Pending** Consolidate the experimental worktree and investigate the elevated Run 05001 coincidence rates.
@@ -141,3 +141,16 @@ and receipt. Any future Stage A restart should begin with a small
 concurrency ceiling and a separate one-transfer RAW staging cap.
 Increase execution concurrency only after successful validated
 completions and an archive and pool capacity check.
+
+## Authorized replacement
+
+Commit `3def338` contains the corrected preflight and tests. The fresh
+audit passed for 12 persisted prior states and 60 resource-fit slots.
+The destination had no Run 05001 publication, and the original cluster
+8765.0 remained held. The controller submitted exactly one replacement,
+cluster 8766.0, attempt `3343f08cfce445e380ec2e415f192f13`. The live ad
+confirmed one CPU, 4,608 MiB memory, 32 GiB disk and a 4,096 MiB total
+output-transfer limit. RAW staging completed on offload-920. The
+controller log is `authorized-replacement.log` in the one-shot control
+directory alongside the submission journal. Do not start a second
+controller or submit another attempt. Stage A admission remains closed.
