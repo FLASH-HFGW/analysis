@@ -65,9 +65,9 @@ any retry.
 ## Seven-item project checklist
 
 1. **Done** Complete bounded-memory optimization and preserve the validated reference and output.
-2. **Partial** Reconcile 8765 and correct output transfer. Live checks verified the HOLD and incomplete spool. The corrected audit and 4,096 MiB descriptor passed. Administrator recovery remains open and live transfer is pending.
+2. **Done for the replacement** Reconcile 8765 and correct output transfer. Preserve its HOLD and incomplete spool. Cluster 8766 verified the 4,096 MiB override. Administrator recovery of the original sandbox remains open.
 3. **Done for the current path** Keep one processing worker and one requested CPU. Defer further CPU optimization.
-4. **In progress** Complete one verified HTCondor reconstruction and experimental publication. The authorized single Run 05001 replacement is cluster 8766.0.
+4. **Done** Complete one verified HTCondor reconstruction and experimental publication. Run 05001 was published from cluster 8766.0.
 5. **Pending** Study storage optimization. Preserve all 3/5/7-RMS catalogs and evaluate omitting waveforms selected exclusively by 3-RMS coincidences.
 6. **Pending** Resume Stage A gradually for Runs 05000–05205 after verified publication and approval. Admission remains closed.
 7. **Pending** Consolidate the experimental worktree and investigate the elevated Run 05001 coincidence rates.
@@ -154,3 +154,26 @@ output-transfer limit. RAW staging completed on offload-920. The
 controller log is `authorized-replacement.log` in the one-shot control
 directory alongside the submission journal. Do not start a second
 controller or submit another attempt. Stage A admission remains closed.
+
+### Verified result for 8766.0
+
+Cluster 8766.0 completed with exit code zero, one start and one
+completion. The complete 1,924,704,300-byte ROOT returned over CEDAR.
+The worker independently checked 170,205,155 waveform samples.
+Submit-side native v3.1 compatibility and exact ROOT regression
+passed. Compare reports, the worker receipt, resource telemetry and
+Condor event log are preserved under
+`5001/3343f08cfce445e380ec2e415f192f13/` in the campaign runtime.
+
+The experimental archive contains
+`run05001/3343f08cfce445e380ec2e415f192f13/run05001_iq_v3.2.root`
+and its `publication.json`. The archive receipt matched the local
+receipt copy, and an independent archive read verified the size and
+SHA-256 `3b2641297b57a68bf8764012201acde4521630ecad8bb5bbc69686aa36d9ed11`.
+
+Condor recorded 2,354 seconds of wall time, 1,646 seconds of user CPU
+and 210 seconds of system CPU. Worker telemetry recorded 2,313.94
+seconds elapsed, 1,601,428 KiB peak sampled process-tree RSS and
+18,125,176,832 bytes peak sampled scratch. No memory OOM event was
+reported. Stage A admission remains closed. Preserve cluster 8765 and
+its spool evidence.
