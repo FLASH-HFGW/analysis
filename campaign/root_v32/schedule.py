@@ -95,6 +95,7 @@ request_memory = 4GB
 request_disk = {disk}GB
 should_transfer_files = YES
 when_to_transfer_output = ON_EXIT
+max_transfer_output_mb = 4096
 transfer_input_files = source.tar.gz,deps.tar.gz,job.json,run.json
 transfer_output_files = results
 want_io_proxy = true
