@@ -58,9 +58,9 @@ class ImpulseFilter:
 class Episodes:
     """Join adjacent above-threshold samples within a continuity segment."""
 
-    def __init__(self, rms):
+    def __init__(self, rms, rows=None):
         self.rms = rms
-        self.rows = []
+        self.rows = [] if rows is None else rows
         self.pending = {}
 
     def feed(self, amp, start, segment):
@@ -90,7 +90,7 @@ class Episodes:
         return self.rows + list(self.pending.values())
 
 
-def coincidences(streams, width):
+def coincidences(streams, width, *, annotate=False):
     """Enumerate ID pairs and triples with max time minus min time <= width."""
     for first, second in combinations(range(3), 2):
         locations, ids = streams[first].T
@@ -100,11 +100,14 @@ def coincidences(streams, width):
         for index in np.flatnonzero(lo < hi):
             t, i = locations[index], ids[index]
             for u, j in streams[second][lo[index]:hi[index]]:
-                yield i, j, -1, abs(t-u)
-                if (first, second) == (0, 1):
-                    third = streams[2]
+                pair = i, j, -1, abs(t-u)
+                if annotate or (first, second) == (0, 1):
+                    third = streams[3-first-second]
                     times3 = third[:, 0]
                     left = np.searchsorted(times3, max(t,u)-width)
                     right = np.searchsorted(times3, min(t,u)+width, side="right")
+                yield (*pair, (1 << first) | (1 << second), left < right) if annotate else pair
+                if (first, second) == (0, 1):
                     for v, k in third[left:right]:
-                        yield i, j, k, max(t,u,v)-min(t,u,v)
+                        triple = i, j, k, max(t,u,v)-min(t,u,v)
+                        yield (*triple, 7, False) if annotate else triple

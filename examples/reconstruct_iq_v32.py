@@ -1,6 +1,6 @@
 """Build an isolated experimental ROOT extension from staged MIDAS and ROOT v3.1."""
 import argparse
-from itertools import groupby
+from itertools import groupby, islice
 import json
 import os
 from pathlib import Path
@@ -72,11 +72,18 @@ def segment_bounds(timing):
 
 
 def scan(source, timing, meta, stats, config, fs, args, profile, decoded=None, candidate_spool=None,
-         inherited=None, measured=None):
+         inherited=None, measured=None, catalog_dir=None):
     pairs = json.loads(meta["pairs_json"])
     scale = np.array(json.loads(meta["bor_settings_json"])["Channel_range_mV"]) * (0.002 / 65535)
-    detectors = [Episodes(stats[m]["ac_rms_V"]) for m in MODES]
-    filters, matched = {}, []
+    if catalog_dir is None:
+        sinks = [None] * len(MODES)
+        matched = []
+    else:
+        from iq_v32_catalog import EPISODE, MATCHED, EpisodeRows, Rows
+        sinks = [EpisodeRows(catalog_dir, mode) for mode in range(len(MODES))]
+        matched = Rows(catalog_dir, MATCHED)
+    detectors = [Episodes(stats[m]["ac_rms_V"], sink) for m,sink in zip(MODES,sinks)]
+    filters = {}
     diagnostics = {}
     distance = max(1, round(args.dead_us * 1e-6 * fs))
 
@@ -127,17 +134,17 @@ def scan(source, timing, meta, stats, config, fs, args, profile, decoded=None, c
                 left = previous.shape[1]
                 lo = max(left, halo, first_index + (0 if mode in warm else training) - start + left + halo)
                 hi = min(left + len(z), len(joined) - halo)
-                matched_before = len(matched)
+                matched_indices = []
                 if lo < hi:
                     for index, snr, amplitude, residual in filters[mode].search(
                             joined, lo, hi, args.trigger, distance):
+                        matched_indices.append(index-left)
                         matched.append((segment, mode_index, start + index-left, snr,
                                         amplitude.real, amplitude.imag, np.angle(amplitude), residual))
                 profile["filter_s"] += time.perf_counter() - begin
                 profile["filter_cpu_s"] += time.thread_time() - cpu
                 if candidate_spool is not None:
-                    eligible.append(np.fromiter((row[2]-start for row in matched[matched_before:]),
-                                                dtype=np.int64))
+                    eligible.append(np.asarray(matched_indices, dtype=np.int64))
             if warm and start == first_index and measured is not None:
                 begin, cpu = time.perf_counter(), time.thread_time()
                 for mode in warm:
@@ -157,8 +164,16 @@ def scan(source, timing, meta, stats, config, fs, args, profile, decoded=None, c
 
     if candidate_spool is not None:
         candidate_spool.finish()
-    threshold = [(row[0], mi, *row[1:]) for mi, detector in enumerate(detectors)
-                 for row in detector.finish()]
+    if catalog_dir is None:
+        threshold = [(row[0], mi, *row[1:]) for mi, detector in enumerate(detectors)
+                     for row in detector.finish()]
+    else:
+        threshold = Rows(catalog_dir, EPISODE)
+        for detector, sink in zip(detectors, sinks):
+            for row in detector.pending.values():
+                sink.append(row)
+            threshold.append_array(sink.rows.array())
+            sink.rows.close()
     return threshold, matched, diagnostics, scale
 
 
@@ -269,22 +284,40 @@ def write_extension(path, source, timing, meta, scale, models, args, catalogs, p
     import uproot
 
     threshold, matched, diagnostics, tags, coinc, background, cross, intervals, refs = catalogs
-    offset = 0
-    interval_rows = []
-    for segment, lo, hi in intervals:
-        interval_rows.append((segment, lo, hi, offset))
-        offset += hi-lo
+    def interval_rows():
+        offset = 0
+        for segment, lo, hi in intervals:
+            yield segment, lo, hi, offset
+            offset += hi-lo
+
+    def with_refs(rows, references):
+        for row, ref in zip(rows, references):
+            yield (*row, ref)
+
+    def write_rows(directory, name, rows, dtype):
+        started = time.perf_counter()
+        tree = directory.mktree(name, dict(dtype))
+        rows = iter(rows)
+        while True:
+            batch = list(islice(rows, 65536))
+            if not batch:
+                break
+            tree.extend(columns([tuple(row) for row in batch], dtype))
+        profile["serialization_s"] += time.perf_counter()-started
+        return tree.num_entries
+
     tables = [
-        ("threshold", [(*row, ref) for row, ref in zip(threshold, refs[0])],
+        ("threshold", with_refs(threshold, refs[0]),
          "segment mode rms_multiple start stop peak peak_v snippet", 6, 1),
-        ("matched", [(*row, ref) for row, ref in zip(matched, refs[1])],
+        ("matched", with_refs(matched, refs[1]),
          "segment mode arrival snr amplitude_real_v amplitude_imag_v phase_rad neighbor_residual snippet", 3, 5),
         ("tags", tags, "segment mode sample method candidate", 5, 0),
         ("coincidences", coinc, "segment first second third span", 5, 0),
         ("cross_method", cross, "segment mode threshold_tag matched_tag lag_samples", 5, 0),
         ("accidentals", background, "segment trial multiplicity method count", 5, 0),
-        ("snippets", interval_rows, "segment start stop adc_offset", 4, 0),
+        ("snippets", interval_rows(), "segment start stop adc_offset", 4, 0),
     ]
+    counts = {}
     with uproot.update(path) as file:
         file.file.compression = uproot.ZSTD(4)
         burst = file.mkdir("BurstV32")
@@ -293,8 +326,7 @@ def write_extension(path, source, timing, meta, scale, models, args, catalogs, p
         for name, rows, fields, ints, floats in tables:
             fields = fields.split()
             dtype = ["i8"]*ints + ["f8"]*floats + ["i8"]*(len(fields)-ints-floats)
-            profile["serialization_s"] += extend(burst, name,
-                                                 columns(rows, list(zip(fields, dtype))))
+            counts[name] = write_rows(burst, name, rows, list(zip(fields, dtype)))
         if by_threshold is not None:
             parents, tuples, clusters, shifted = by_threshold
             diagnostics_tables = (
@@ -307,9 +339,7 @@ def write_extension(path, source, timing, meta, scale, models, args, catalogs, p
             )
             for name, rows, fields in diagnostics_tables:
                 dtype = [(field, "f8" if field == "window_us" else "i8") for field in fields.split()]
-                rows = list(rows)
-                profile["serialization_s"] += extend(burst, name, columns(rows, dtype))
-                tables.append((name, rows, "", 0, 0))
+                counts[name] = write_rows(burst, name, rows, dtype)
         begin = time.perf_counter()
         for (segment, mode), (start, length, model) in diagnostics.items():
             if segment not in segments:
@@ -351,7 +381,7 @@ def write_extension(path, source, timing, meta, scale, models, args, catalogs, p
                                                 for a, b in zip(starts[lo:hi], ends[lo:hi])])
                     tree.extend({f"ch{i}": words[i, selection] for i in range(6)})
                 profile["snippet_write_s"] += time.perf_counter()-begin
-    return {name: len(rows) for name, rows, *_ in tables} | {"adc": int(offset)}
+    return counts | {"adc": tree.num_entries}
 
 
 def main():

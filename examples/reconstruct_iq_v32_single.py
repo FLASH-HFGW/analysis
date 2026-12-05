@@ -22,8 +22,8 @@ from iq_candidate_spool import CandidateSpool
 from iq_midas_aux import Archive, CapturingReader
 from iq_noise_warm import chain_state, discover_predecessor, load_predecessor, record
 from iq_root import assert_equal_datasets, convert, load_root, validate_roundtrip
-from iq_threshold_coincidences import threshold_coincidences
-from reconstruct_iq_v32 import RETENTION, associations, scan, segment_bounds, snippets, write_extension
+from iq_v32_catalog import association, retained_intervals, threshold_association
+from reconstruct_iq_v32 import RETENTION, scan, segment_bounds, write_extension
 
 
 class DeferredADC:
@@ -116,7 +116,7 @@ def certified_baseline(source, hdf, args, reference, models, profile, spool, inh
 
     with ThreadPoolExecutor(max_workers=1) as pool:
         future = pool.submit(scan, None, timing, meta, stats, models, meta["fs_hz"],
-                             args, profile, stream(), spool, inherited, measured)
+                             args, profile, stream(), spool, inherited, measured, hdf.parent)
 
         def put(item):
             while not future.done():
@@ -341,7 +341,7 @@ def main():
                         record_worker_phase("deferred-adc-replay")
                         catalog = scan(None, timing, meta, stats, models, fs, args, profile,
                                        decoded=adc.replay(scratch.tell), candidate_spool=spool,
-                                       inherited=inherited, measured=measured)
+                                       inherited=inherited, measured=measured, catalog_dir=temp)
                         deferred.update(deferred_bytes=adc.bytes, deferred_write_s=adc.write_s,
                                         deferred_read_s=adc.read_s)
                         peak_deferred = adc.peak
@@ -354,12 +354,12 @@ def main():
                     bounds = segment_bounds(timing)
                     phase = time.perf_counter()
                     record_worker_phase("catalog-association")
-                    tags, coinc, bg, cross = associations(threshold, matched, round(2e-6*fs), bounds, fs)
-                    tiers = threshold_coincidences(threshold, bounds, fs)
+                    tags, coinc, bg, cross = association(temp, threshold, matched, bounds, fs, round(2e-6*fs))
+                    tiers = threshold_association(temp, threshold, bounds, fs)
                     profile["coincidence_s"] = time.perf_counter()-phase
                     phase = time.perf_counter()
-                    intervals, refs = snippets(threshold, matched, bounds, pre, post,
-                                               args.retain, tags, coinc)
+                    intervals, refs = retained_intervals(temp, threshold, matched, bounds, pre, post,
+                                                          args.retain, tags, coinc)
                     if sum(hi-lo for _, lo, hi in intervals) >= sum(hi-lo for lo, hi in bounds.values()):
                         raise ValueError("waveform requests cover the entire acquisition")
                     finalize_s = time.perf_counter()-phase
@@ -400,7 +400,9 @@ def main():
                         if any(burst[k].num_entries != n for k,n in counts.items()):
                             raise ValueError("extension serialization row-count mismatch")
                     size = root.stat().st_size
-                    total_scratch_peak = max(peak_adc_scratch, deferred["candidate_spool_bytes"]+size)+hdf_bytes
+                    catalog_bytes = sum(p.stat().st_size for p in temp.glob("catalog-*"))
+                    total_scratch_peak = max(peak_adc_scratch,
+                                             deferred["candidate_spool_bytes"]+size+catalog_bytes)+hdf_bytes
                     after = args.source.stat()
                     if (identity.st_ino,identity.st_size,identity.st_mtime_ns) != (
                             after.st_ino,after.st_size,after.st_mtime_ns):
