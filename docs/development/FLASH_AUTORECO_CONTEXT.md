@@ -278,3 +278,9 @@ created solely for a replay adds a full prerequisite pass. Fresh
 runs default to deferred byte-plane compression with exact global
 normalization. Template calibration and held-out comparisons remain
 outside autoreco and preserve the validated fixed-filter behavior.
+
+The [ROOT v3.2 session handoff](ROOT_V32_SESSION_HANDOFF.md) records
+the bounded-memory Run 05001 regression and the experimental Condor
+transfer checkpoint on 5 December 2026. Use it with the
+[Stage A recovery log](../ROOT_V3_2_STAGE_A_RECOVERY.md) before resuming
+the experimental campaign.

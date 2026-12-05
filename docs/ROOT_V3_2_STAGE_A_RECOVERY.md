@@ -191,3 +191,38 @@ CPU and the validated cold v3.2 producer uses one processing worker.
 The separate three-mode generic noise-job path is outside that producer.
 The v3.2 replacement descriptor retains its measured one-worker resource
 profile. Stage A admission remains closed.
+
+## Handoff on 5 December 2026 at 18:23 CET
+
+This checkpoint supersedes the earlier live states and resource proposals.
+Campaign queue inspection showed only 8765.0, held with code 33/0,
+exit code zero, one start, one vacate and no current RemoteHost.
+The site Requirements expression includes NumJobStarts == 0 and
+evaluates false for this job. An authorized Condor SSH probe was
+refused because the job is held. The spool prefix remains diagnostic
+evidence. Complete execute-side recovery requires administrator access.
+Keep the recovery request above open without delaying the single-job
+validation once exact old-attempt and publication checks are clear.
+
+History shows 8684 and the eight original reconstruction clusters
+removed after lease-expiry eviction 1008, with zero completions.
+Bootstrap clusters 8519 and 8520 completed with exit code 1. No
+campaign worker or controller was running. The experimental mount
+was available and the Run 05001 publication directory was absent.
+
+A one-shot driver was prepared in
+`validation-transfer4096.Bfdx4G6e/`. Its preflight stopped before
+submission because the guard expected JSON Requirements to be a
+Boolean. Condor exports the raw ClassAd as an expression string.
+The directory has no submission journal and there is no replacement
+cluster for 8765. Fix the audit to verify the exact attempt and the
+site second-start predicate with a focused read-only check before
+running the driver. If 8765 has moved to history by then, reconcile
+that record against the preserved HOLD and transfer failure instead.
+
+The single-job profile is one CPU for one processing worker,
+4,608 MiB memory, 32 GiB disk and a 4,096 MiB total output-transfer
+limit, with at most one RAW transfer. The dry run established the
+descriptor settings. Live ClassAd acceptance and successful transfer
+remain to be demonstrated. See the [session handoff](development/ROOT_V32_SESSION_HANDOFF.md)
+for paths, inspection commands and the ordered restart gates.
