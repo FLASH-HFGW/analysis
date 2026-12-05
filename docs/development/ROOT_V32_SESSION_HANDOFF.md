@@ -65,8 +65,8 @@ any retry.
 ## Seven-item project checklist
 
 1. **Done** Complete bounded-memory optimization and preserve the validated reference and output.
-2. **Done for the replacement** Reconcile 8765 and correct output transfer. Preserve its HOLD and incomplete spool. Cluster 8766 verified the 4,096 MiB override. Administrator recovery of the original sandbox remains open.
-3. **In progress** Audit the historical I/Q workers and benchmark an opt-in three-mode replay in an isolated worktree. The deployed path uses one CPU.
+2. **Done for the replacement** Reconcile 8765 and correct output transfer. The schedd moved 8765 to history after six hours held. Preserve the incomplete spool and ClassAds. Cluster 8766 verified the 4,096 MiB override. Administrator recovery of the original sandbox remains open.
+3. **Done for the audit and local prototype** Three-mode deferred replay passed exact Run 05001 validation. Keep the deployed one-CPU profile. A four-CPU pilot would require separate authorization and a capped-memory test.
 4. **Done** Complete one verified HTCondor reconstruction and experimental publication. Run 05001 was published from cluster 8766.0.
 5. **Pending** Study storage optimization. Preserve all 3/5/7-RMS catalogs and evaluate omitting waveforms selected exclusively by 3-RMS coincidences.
 6. **Pending** Resume Stage A gradually for Runs 05000–05205 after verified publication and approval. Admission remains closed.
@@ -180,9 +180,11 @@ its spool evidence.
 
 ## CPU parallelization audit
 
-The live schedd history confirms 8766.0 completed with exit code zero,
-one start and one completion. The CPU audit made no changes to that
-attempt. Stage A admission remains closed.
+The live queue reports 8766.0 as Completed (status 4), with exit
+code zero, one start and one completion. The schedd moved 8765.0
+to history as Removed with reason `HoldAndHeld: 6 hours`. The CPU
+audit performed only read-only Condor checks. Stage A admission remains
+closed.
 
 The process-pool example introduced in `c141d83` distributes whole
 SPEC events among processes and computes all three FFT modes within
@@ -212,3 +214,51 @@ catalog association, waveform audit and ROOT serialization on their
 existing paths. The controlled candidate benchmark uses four logical
 CPUs and one numerical-library thread per worker. No Condor submit
 configuration was changed.
+
+### Run 05001 CPU benchmark result
+
+The prototype and regression test are on local branch
+`experimental/root-v32-mode-workers` at `25db335`. The full benchmark
+used prototype `43b633f`, the archived campaign configuration and RAW
+Adler-32 `a1d29159`. It ran on ui.cloudcnaf with affinity to CPUs 0–3,
+one BLAS/OMP thread, local stage-in and a Chirp shim. The candidate had
+no dedicated memory cap. The prior single-worker reference used the
+3.75 GiB cgroup cap, so the two full runs do not isolate CPU scaling.
+
+| Measurement | Validated 1 worker | Prototype 3 workers |
+| --- | ---: | ---: |
+| Worker wall time | 1,541.60 s | 1,480.08 s |
+| Worker user plus system CPU | 1,138.68 s | 1,250.10 s |
+| Producer wall time | 1,119.47 s | 1,072.07 s |
+| Deferred ADC replay | 334.06 s | 244.47 s |
+| Peak individual RSS | 1.48 GiB | 1.61 GiB |
+| Peak sampled scratch, staged RAW and open spool included | 23.11 GiB | 23.97 GiB |
+
+In a separate same-host A/B on the first 40 accepted Run 05001 blocks
+already decoded in memory, the serial repetitions took 13.39 and 11.17 s
+and the three-worker repetitions took 5.84 and 5.69 s. The combined
+catalog and candidate-spool SHA-256 matched across all repetitions.
+This measures the replay kernel and spool only. The full prototype
+matched 67 native datasets, 84 extension branches in 18 trees and five
+metadata objects, preserving ordering and schema. The separate MIDAS
+audit checked 170,205,155 waveform samples. All 34 targeted tests
+passed. Full reports and the unpublished product are under
+`/tmp/flash-v32-cpu-run.D9haVi/results`.
+
+The aggregate sampled process-tree peak was 1.65 GiB and occurred
+during serial catalog association. During three-mode replay it was
+0.69 GiB. Three threads share the decoded ADC, halos and typed spools.
+They add bounded per-mode filter workspaces, with no second RAW
+copy or additional persistent ADC spool. Reported RSS excludes
+file cache. The full worker used about 10% more aggregate CPU time
+for about 4% lower elapsed time across the two full runs.
+
+Keep the validated campaign request at 1 CPU, 4,608 MiB memory,
+32 GiB disk and a 4,096 MiB output-transfer cap. If an independent
+parallel pilot is authorized, evaluate 4 CPUs, 5,120 MiB memory,
+32 GiB disk and the same output cap and one-transfer limit. Test
+under the memory cap on the intended execute environment before
+admission, and compare both profiles on the same host and resource
+limits. The local benchmark did not exercise Condor matching or
+transfer for the prototype. No new jobs were submitted and no
+parallel product was published.
