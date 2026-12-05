@@ -68,7 +68,7 @@ any retry.
 2. **Done for the replacement** Reconcile 8765 and correct output transfer. The schedd moved 8765 to history after six hours held. Preserve the incomplete spool and ClassAds. Cluster 8766 verified the 4,096 MiB override. Administrator recovery of the original sandbox remains open.
 3. **Done for the audit and local prototype** Three-mode deferred replay passed exact Run 05001 validation. Keep the deployed one-CPU profile. A four-CPU pilot would require separate authorization and a capped-memory test.
 4. **Done** Complete one verified HTCondor reconstruction and experimental publication. Run 05001 was published from cluster 8766.0.
-5. **Done for the Run 05001 study** A compact candidate preserved all catalogs and selected waveforms and saved 70.50%. Keep the existing policy until an opt-in rollout is approved.
+5. **Integrated and locally validated** FULL and COMPACT preserve all catalogs on Run 05001. Integrated COMPACT saved 70.68%. FULL remains the default pending an authorized multi-run experimental pilot.
 6. **Pending** Resume Stage A gradually for Runs 05000–05205 after verified publication and approval. Admission remains closed.
 7. **Pending** Consolidate the experimental worktree and investigate the elevated Run 05001 coincidence rates.
 
@@ -305,7 +305,9 @@ columns in order, and all retained ADC words against both the published
 ROOT and an independent decode of staged MIDAS. The schema's retention
 list and waveform references record the compact policy.
 
-The isolated outputs are under `/tmp/flash-v32-storage.SqBN8V`.
+The validated study ROOT, report, and omitted-range manifest are
+preserved in
+`/home/mazzitel/HFGW/analysis-work/root-v32-05001-storage-study-b091007`.
 The compact ROOT SHA-256 is
 `8c434460734bd3a4637b7d85697f6df46cd09712ff9c844106d20e5dd7f3c200`.
 `exclusive_3rms_spans.npz` contains the exact removed ranges as
@@ -316,3 +318,56 @@ publication for analyses needing low-threshold waveform morphology
 and for the elevated-coincidence investigation. The compact ROOT was
 not published. Campaign and production settings were not changed and
 Stage A admission remains closed.
+
+## Integrated waveform policies
+
+Commit `4ed2ff2` adds `--waveform-policy FULL|COMPACT` to the bounded
+producer, staged-input launcher and experimental batch scheduler. FULL
+preserves the published retention behavior and remains the default.
+Batch admission writes the selected policy into `job.json`. The worker
+records it in its metrics, and receipt validation rejects a mismatch.
+Historical receipts and job inputs without a policy are interpreted as FULL.
+
+COMPACT stages ADC tiles around samples above 5 RMS and matched-filter
+candidates using the same decoded blocks as the scientific scan. It
+keeps the existing 3/5/7 RMS detector and coincidence logic, then
+merges and indexes the high-threshold and matched waveform requests.
+Threshold tails, event boundaries, padding and overlapping selections
+use the original interval rules. Each policy uses one MIDAS decode
+during reconstruction. The benchmark worker separately decodes MIDAS
+for independent waveform validation. Native datasets, object types,
+ordering and waveform-reference conventions are preserved. The schema
+retention list advertises the selected rules.
+
+Run 05001 benchmarks used the same staged input, one pinned logical
+CPU per worker, one library thread, and the same host. The two benchmark
+workers overlapped on separate CPUs and shared the same storage. There
+was no dedicated memory cap. The timings are engineering measurements
+with possible I/O contention.
+
+| Measurement | FULL | COMPACT |
+| --- | ---: | ---: |
+| Worker elapsed, including local staging and independent audit | 1,651.83 s | 1,337.31 s |
+| Producer elapsed | 1,166.85 s | 993.39 s |
+| Peak individual RSS | 1.45 GiB | 1.35 GiB |
+| Peak sampled scratch, staged RAW and open spool included | 24.55 GiB | 16.86 GiB |
+| Candidate ADC spool | 10.19 GiB | 0.48 GiB |
+| Output ROOT | 1,924,704,306 bytes | 564,361,497 bytes |
+
+FULL was compared against the validated published Run 05001 ROOT.
+COMPACT was compared against the preserved compact study ROOT, allowing
+only the producer's recorded ADC scratch peak to differ in extension
+metadata. Both exact regressions covered all 67 native datasets and
+84 extension branches in 18 trees. Both products also matched the
+official v3.1 datasets. The independent waveform audit covered
+170,205,155 positions for FULL and 19,272,314 for COMPACT. All 36 targeted
+tests passed. The integrated benchmark evidence is in the
+`integrated-benchmark` subdirectory of the persistent storage study.
+
+COMPACT is ready for an authorized opt-in experimental pilot under the
+validated one-CPU policy. Keep FULL as the batch default until a
+representative multi-run pilot establishes the retention and resource
+behavior and confirms which analyses need low-threshold waveforms.
+Keep current Condor memory, disk and transfer limits for that pilot.
+No jobs were submitted, Stage A remains closed, and neither reference
+ROOT was modified.
