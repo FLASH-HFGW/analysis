@@ -31,7 +31,7 @@ RAW was 23.11 GiB. The run succeeded under a 3.75 GiB cgroup limit.
 The official Run 05001 job 8514 and the validated v3.2 producer each
 used one processing worker. Preserve this CPU architecture for recovery.
 
-## Campaign and publication checkpoint
+## Campaign and publication checkpoint before cluster 8766
 
 Cluster 8765.0, attempt `27ff7028079e4427bc1985b41532243c`, completed
 the worker on offload-920 with exit code 0. Output transfer started at
@@ -66,7 +66,7 @@ any retry.
 
 1. **Done** Complete bounded-memory optimization and preserve the validated reference and output.
 2. **Done for the replacement** Reconcile 8765 and correct output transfer. Preserve its HOLD and incomplete spool. Cluster 8766 verified the 4,096 MiB override. Administrator recovery of the original sandbox remains open.
-3. **Done for the current path** Keep one processing worker and one requested CPU. Defer further CPU optimization.
+3. **In progress** Audit the historical I/Q workers and benchmark an opt-in three-mode replay in an isolated worktree. The deployed path uses one CPU.
 4. **Done** Complete one verified HTCondor reconstruction and experimental publication. Run 05001 was published from cluster 8766.0.
 5. **Pending** Study storage optimization. Preserve all 3/5/7-RMS catalogs and evaluate omitting waveforms selected exclusively by 3-RMS coincidences.
 6. **Pending** Resume Stage A gradually for Runs 05000–05205 after verified publication and approval. Admission remains closed.
@@ -177,3 +177,38 @@ seconds elapsed, 1,601,428 KiB peak sampled process-tree RSS and
 18,125,176,832 bytes peak sampled scratch. No memory OOM event was
 reported. Stage A admission remains closed. Preserve cluster 8765 and
 its spool evidence.
+
+## CPU parallelization audit
+
+The live schedd history confirms 8766.0 completed with exit code zero,
+one start and one completion. The CPU audit made no changes to that
+attempt. Stage A admission remains closed.
+
+The process-pool example introduced in `c141d83` distributes whole
+SPEC events among processes and computes all three FFT modes within
+each task. Its submit file requested eight CPUs. It is an earlier FFT
+product, separate from the ROOT v3.1 production path. The historical
+three-worker Run 00680 result, Slurm 4407, used mode threads in pass 2
+of `analyze_midas_iq_noise.py`, with one reader, three mode-local states
+and a barrier after each event. Commit `079cf66` added matched allocation
+to the Slurm launcher. The archived affinity listed four logical IDs.
+The recorded 62.4 minutes versus 72.2 minutes was a cross-environment
+comparison, with 1.22 mean cores for the three-worker job.
+
+Official ROOT v3.1 introduced its native path in `37bfa99`. The
+native analyzer loops serially over modes and its `--workers` setting
+controls SciPy FFT calls. Official Run 05001 cluster 8514 requested
+one CPU. The v3.2 cold baseline passes `workers=1` explicitly. Its
+deferred replay originally processed threshold and matched-filter
+state sequentially for each mode.
+
+The isolated worktree is `/tmp/flash-root-v32-cpu-audit`. Prototype
+`43b633f` schedules three mode-local replay tasks per block, joins
+in canonical mode order, and writes the shared matched catalog and
+candidate ADC spool on the caller thread. There is one bounded
+in-flight block, and mode-local detector state advances in the
+original sample order. The prototype leaves RAW decode, native spectra,
+catalog association, waveform audit and ROOT serialization on their
+existing paths. The controlled candidate benchmark uses four logical
+CPUs and one numerical-library thread per worker. No Condor submit
+configuration was changed.
