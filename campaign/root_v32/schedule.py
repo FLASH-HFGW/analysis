@@ -72,12 +72,13 @@ def resources(row):
     return cap, int(gib + cap + 5.999)
 
 
-def prepare(directory, row, pilot, attempt, bundle, exclude_hosts=()):
+def prepare(directory, row, pilot, attempt, bundle, exclude_hosts=(), *, waveform_policy="FULL"):
     directory.mkdir()
     for name in ("source.tar.gz", "deps.tar.gz", "worker.sh"):
         os.link(bundle / name, directory / name)
     cap, disk = resources(row)
-    atomic(directory / "job.json", dict(record=row, pilot=pilot, attempt=attempt, scratch_limit_gib=cap))
+    atomic(directory / "job.json", dict(record=row, pilot=pilot, attempt=attempt, scratch_limit_gib=cap,
+                                        waveform_policy=waveform_policy))
     atomic(directory / "run.json", row["config"])
     commit = (bundle / "commit").read_text().strip()
     if not re.fullmatch(r"[a-f0-9]{40}", commit):
@@ -108,14 +109,14 @@ t1_oauth_permissions = profile,email,openid,offline_access
 """)
 
 
-def submit(root, row, pilot, bundle, exclude_hosts=()):
+def submit(root, row, pilot, bundle, exclude_hosts=(), *, waveform_policy="FULL"):
     run_dir = root / str(row["run"])
     run_dir.mkdir(exist_ok=True)
     state_path = run_dir / "state.json"
     previous = read(state_path) if state_path.exists() else None
     attempt = uuid.uuid4().hex
     directory = run_dir / attempt
-    prepare(directory, row, pilot, attempt, bundle, exclude_hosts)
+    prepare(directory, row, pilot, attempt, bundle, exclude_hosts, waveform_policy=waveform_policy)
     if previous:
         atomic(run_dir / previous["attempt"] / "final_state.json", previous)
     state = dict(attempt=attempt, run=row["run"], phase="submitting", started=time.time(),
@@ -148,6 +149,12 @@ def validate_receipt(directory, state, pilot):
             sha.update(block)
     if sha.hexdigest() != identity["sha256"]:
         raise ValueError("Transferred ROOT digest mismatch")
+    job_path = directory / "job.json"
+    if job_path.is_file():
+        expected = read(job_path).get("waveform_policy", "FULL")
+        actual = receipt.get("metrics", {}).get("reconstruction", {}).get("waveform_policy", "FULL")
+        if expected != actual:
+            raise ValueError(f"Worker waveform policy {actual} differs from requested {expected}")
     return receipt
 
 
@@ -209,7 +216,7 @@ def reconcile(root, state, queue, pilot):
     return True, job.get("FlashV32Staged") is not True
 
 
-def tick(root, rows, pilots, bundle, limit, dry):
+def tick(root, rows, pilots, bundle, limit, dry, *, waveform_policy="FULL"):
     queue = {}
     for job in ads("condor_q", f"{TAG} isnt undefined", LEASE_FIELDS):
         queue.setdefault(job[TAG], []).append(job)
@@ -255,7 +262,7 @@ def tick(root, rows, pilots, bundle, limit, dry):
         for row in pending[:max(0, min(cap-active, STAGE_IN_LIMIT-staging))]:
             approved = root / "controlled_replacement.json"
             excluded = read(approved)["excluded_hosts"] if approved.exists() else ()
-            submit(root, row, row["run"] in pilots, bundle, excluded)
+            submit(root, row, row["run"] in pilots, bundle, excluded, waveform_policy=waveform_policy)
     return counts["validated"] == len(rows)
 
 
@@ -397,7 +404,12 @@ def main():
     parser.add_argument("--retry-bootstrap", type=int, action="append", default=[])
     parser.add_argument("--status", action="store_true", help="Read/reconcile without admitting more jobs")
     parser.add_argument("--max-active", type=int, choices=(8, 16, 24), default=16)
+    parser.add_argument("--waveform-policy", type=str.upper, choices=("FULL", "COMPACT"), default="FULL",
+                        help="Waveform policy for newly admitted experimental jobs")
     args = parser.parse_args()
+    if args.recover_one is not None and args.waveform_policy != "FULL":
+        parser.error("--waveform-policy COMPACT is for batch admission")
+
     root = args.runtime.resolve()
     rows = [r for r in read(root / "inventory.json")["runs"] if r["eligible"]]
     if args.max_active == 24 and not (root / "stage-c-io-reviewed.json").is_file():
@@ -417,7 +429,8 @@ def main():
         for run in args.retry_bootstrap:
             authorize_bootstrap_retry(root, run, bundle)
         while True:
-            if tick(root, rows, pilots, bundle, args.max_active, args.status) or not args.wait or args.status:
+            if (tick(root, rows, pilots, bundle, args.max_active, args.status,
+                     waveform_policy=args.waveform_policy) or not args.wait or args.status):
                 return
             time.sleep(20)
 

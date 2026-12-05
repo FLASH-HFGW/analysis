@@ -23,7 +23,7 @@ from iq_midas_aux import Archive, CapturingReader
 from iq_noise_warm import chain_state, discover_predecessor, load_predecessor, record
 from iq_root import assert_equal_datasets, convert, load_root, validate_roundtrip
 from iq_v32_catalog import association, retained_intervals, threshold_association
-from reconstruct_iq_v32 import RETENTION, scan, segment_bounds, write_extension
+from reconstruct_iq_v32 import WAVEFORM_POLICIES, scan, segment_bounds, write_extension
 
 
 class DeferredADC:
@@ -249,6 +249,7 @@ def main():
     parser.add_argument("--export-noise", type=Path, help="new file for validated in-run PSD measurements")
     parser.add_argument("--raw-adler32", required=True)
     parser.add_argument("--raw-url", default="")
+    parser.add_argument("--waveform-policy", type=str.upper, choices=WAVEFORM_POLICIES, default="FULL")
     parser.add_argument("--deferred-codec", choices=("byte-plane", "word"), default="byte-plane")
     parser.add_argument("--scratch-limit-gib", type=float, default=10.)
     parser.add_argument("--max-events", type=int)
@@ -266,7 +267,7 @@ def main():
     if args.certify_reference and args.reference is None:
         parser.error("--certify-reference requires --reference")
     args.dead_us, args.pre_us, args.post_us, args.coincidence_us = 8, 16, 24, 2
-    args.retain = RETENTION
+    args.retain = WAVEFORM_POLICIES[args.waveform_policy]
     args.software_commit = args.software_commit or subprocess.check_output(
         ["git", "-C", str(Path(__file__).resolve().parent), "rev-parse", "HEAD"], text=True).strip()
     identity = args.source.stat()
@@ -421,7 +422,7 @@ def main():
     finally:
         if reference_file is not None:
             reference_file.close()
-    print(json.dumps(dict(profile, **deferred, midas_passes=1, adc_scratch_peak=peak_adc_scratch,
+    print(json.dumps(dict(profile, **deferred, waveform_policy=args.waveform_policy, midas_passes=1, adc_scratch_peak=peak_adc_scratch,
                           temporary_bytes_peak=total_scratch_peak, baseline_wall_s=baseline_wall, deferred_scan_s=deferred_scan_s,
                           certified_reference=args.certify_reference, noise=noise, raw_read_s=float(quality["midas_read_s"]),
                           baseline_fft_s=float(quality["fft_s"]),

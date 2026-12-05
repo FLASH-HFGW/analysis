@@ -45,6 +45,7 @@ def main():
         output = Path("result.root")
         command = ["/usr/bin/python3.9", "source/examples/run_iq_v32_experimental.py", str(raw), str(output),
                    "run.json", "--expected-adler32", checksum, "--raw-url", uri,
+                   "--waveform-policy", job.get("waveform_policy", "FULL"),
                    "--software-commit", commit, "--scratch-limit-gib", str(job["scratch_limit_gib"])]
         metrics = json.loads(subprocess.check_output(command, text=True))
         stage = "validate"

@@ -20,6 +20,7 @@ from iq_root import assert_equal_datasets, load_root
 NO_SNIPPET = -1
 RETENTION = ("matched", "high-threshold", "threshold-coincidences")
 RETENTION_CHOICES = (*RETENTION, "all-threshold")
+WAVEFORM_POLICIES = {"FULL": RETENTION, "COMPACT": ("matched", "high-threshold")}
 
 
 def blocks(source, timing, metadata, profile):
@@ -86,6 +87,9 @@ def scan(source, timing, meta, stats, config, fs, args, profile, decoded=None, c
     filters = {}
     diagnostics = {}
     distance = max(1, round(args.dead_us * 1e-6 * fs))
+    retain = getattr(args, "retain", RETENTION)
+    spool_cut = (3 if "threshold-coincidences" in retain or "all-threshold" in retain
+                 else 5 if "high-threshold" in retain else None)
 
     def voltage(words, mode):
         i, q = pairs[mode]
@@ -125,8 +129,8 @@ def scan(source, timing, meta, stats, config, fs, args, profile, decoded=None, c
                 z = voltage(current, mode)
                 amp = abs(z)
                 detectors[mode_index].feed(amp, start, segment)
-                if candidate_spool is not None:
-                    eligible.append(np.flatnonzero(amp > 3 * detectors[mode_index].rms))
+                if candidate_spool is not None and spool_cut is not None:
+                    eligible.append(np.flatnonzero(amp > spool_cut * detectors[mode_index].rms))
                 profile["threshold_s"] += time.perf_counter() - begin
                 begin = time.perf_counter()
                 cpu = time.thread_time()
@@ -143,7 +147,7 @@ def scan(source, timing, meta, stats, config, fs, args, profile, decoded=None, c
                                         amplitude.real, amplitude.imag, np.angle(amplitude), residual))
                 profile["filter_s"] += time.perf_counter() - begin
                 profile["filter_cpu_s"] += time.thread_time() - cpu
-                if candidate_spool is not None:
+                if candidate_spool is not None and "matched" in retain:
                     eligible.append(np.asarray(matched_indices, dtype=np.int64))
             if warm and start == first_index and measured is not None:
                 begin, cpu = time.perf_counter(), time.thread_time()
@@ -152,7 +156,7 @@ def scan(source, timing, meta, stats, config, fs, args, profile, decoded=None, c
                 profile["filter_s"] += time.perf_counter()-begin
                 profile["filter_cpu_s"] += time.thread_time()-cpu
             if candidate_spool is not None:
-                candidate_spool.feed(segment, start, current, eligible)
+                candidate_spool.feed(segment, start, current, eligible or (np.empty(0, dtype=np.int64),))
 
         for _, next_start, following in seq:
             if next_start != start + current.shape[1] or following.shape[1] < halo:

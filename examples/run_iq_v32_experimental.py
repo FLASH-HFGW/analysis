@@ -69,6 +69,7 @@ def main():
     parser.add_argument("--certificate", type=Path, help="persisted certificate identity record")
     parser.add_argument("--register-certificate", action="store_true", help="register reference identity without decoding")
     parser.add_argument("--raw-url", help="authoritative RAW location for provenance")
+    parser.add_argument("--waveform-policy", type=str.upper, choices=("FULL", "COMPACT"), default="FULL")
     parser.add_argument("--deferred-codec", choices=("byte-plane", "word"), default="byte-plane")
     parser.add_argument("--scratch-limit-gib", type=float, default=10.)
     parser.add_argument("--noise-directory", type=Path)
@@ -98,7 +99,8 @@ def main():
     ready, reason = choose_certificate(args.reference, args.certificate, raw, run)
     command = [sys.executable, str(Path(__file__).with_name("reconstruct_iq_v32_single.py")),
                str(args.source), str(args.output), str(args.config), "--raw-adler32", raw["adler32"],
-               "--scratch-limit-gib", str(args.scratch_limit_gib), "--deferred-codec", args.deferred_codec]
+               "--scratch-limit-gib", str(args.scratch_limit_gib), "--deferred-codec", args.deferred_codec,
+               "--waveform-policy", args.waveform_policy]
     if ready:
         command.extend(("--reference", str(args.reference), "--certify-reference"))
     for flag, path in (("--raw-url", args.raw_url), ("--noise-directory", args.noise_directory), ("--export-noise", args.export_noise), ("--software-commit", args.software_commit)):
