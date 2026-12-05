@@ -68,7 +68,7 @@ any retry.
 2. **Done for the replacement** Reconcile 8765 and correct output transfer. The schedd moved 8765 to history after six hours held. Preserve the incomplete spool and ClassAds. Cluster 8766 verified the 4,096 MiB override. Administrator recovery of the original sandbox remains open.
 3. **Done for the audit and local prototype** Three-mode deferred replay passed exact Run 05001 validation. Keep the deployed one-CPU profile. A four-CPU pilot would require separate authorization and a capped-memory test.
 4. **Done** Complete one verified HTCondor reconstruction and experimental publication. Run 05001 was published from cluster 8766.0.
-5. **Pending** Study storage optimization. Preserve all 3/5/7-RMS catalogs and evaluate omitting waveforms selected exclusively by 3-RMS coincidences.
+5. **Done for the Run 05001 study** A compact candidate preserved all catalogs and selected waveforms and saved 70.50%. Keep the existing policy until an opt-in rollout is approved.
 6. **Pending** Resume Stage A gradually for Runs 05000–05205 after verified publication and approval. Admission remains closed.
 7. **Pending** Consolidate the experimental worktree and investigate the elevated Run 05001 coincidence rates.
 
@@ -262,3 +262,57 @@ admission, and compare both profiles on the same host and resource
 limits. The local benchmark did not exercise Condor matching or
 transfer for the prototype. No new jobs were submitted and no
 parallel product was published.
+
+## Run 05001 storage study
+
+The source is the published 8766.0 ROOT verified against its publication
+receipt. The standalone study is `examples/study_iq_v32_storage.py`.
+It reproduced the original merged waveform intervals and both candidate
+reference columns from the primary 2 µs 3 RMS tuple membership, all
+5/7 RMS episodes, and all matched-filter candidates. It then took the
+union of only the 5/7 RMS and matched-filter requests with their original
+padding, continuity clipping and episode-tail coverage. Overlap stays
+stored. The rewritten references index the compact merged intervals.
+Unselected candidates carry the existing missing-snippet sentinel.
+
+| RMS | Episode rows | 1 µs pairs / triples | 2 µs pairs / triples | 3 µs pairs / triples |
+| --- | ---: | ---: | ---: | ---: |
+| 3 | 6,371,981 | 1,230,735 / 121,530 | 1,533,093 / 200,290 | 1,701,992 / 248,390 |
+| 5 | 99,061 | 546 / 1 | 592 / 1 | 611 / 1 |
+| 7 | 692 | 0 / 0 | 0 / 0 | 0 / 0 |
+
+Pairs include rows embedded in triples. At 2 µs the embedded pair counts
+are 472,759, 3 and 0, respectively. The 3 RMS ancestor catalog has
+6,273,373 families with only 3 RMS episodes, 97,917 with 5 RMS descendants
+and no 7 RMS descendant, and 691 with both. At 2 µs the cross-tier
+coincidence catalog contains 853,328 3-RMS-only clusters and 556 clusters
+with both 3 and 5 RMS tuples. Counts at different windows and cuts
+describe overlapping selections.
+
+| Compressed TTree basket bytes | Published | Compact |
+| --- | ---: | ---: |
+| Native v3.1 | 172,890,434 | 172,890,434 |
+| Burst catalogs and diagnostics, including candidate references | 224,254,695 | 217,681,841 |
+| Snippet index | 8,608,259 | 1,059,083 |
+| Six-channel ADC | 1,518,233,966 | 172,858,541 |
+| Full file including ROOT overhead | 1,924,704,300 | 567,802,451 |
+
+The study removed 150,932,841 of 170,205,155 time positions across
+736,672 half-open ranges. It retained every requested waveform for
+99,753 high-threshold episodes and all 17 matched candidates. The study
+verified all 67 native datasets, all Burst science and diagnostic
+columns in order, and all retained ADC words against both the published
+ROOT and an independent decode of staged MIDAS. The schema's retention
+list and waveform references record the compact policy.
+
+The isolated outputs are under `/tmp/flash-v32-storage.SqBN8V`.
+The compact ROOT SHA-256 is
+`8c434460734bd3a4637b7d85697f6df46cd09712ff9c844106d20e5dd7f3c200`.
+`exclusive_3rms_spans.npz` contains the exact removed ranges as
+`segment`, `start` and `stop` arrays. `report.txt` records counts,
+size and validation. The 1,356,901,849-byte saving makes the policy
+worth evaluating as an opt-in product. Keep the full Run 05001
+publication for analyses needing low-threshold waveform morphology
+and for the elevated-coincidence investigation. The compact ROOT was
+not published. Campaign and production settings were not changed and
+Stage A admission remains closed.
