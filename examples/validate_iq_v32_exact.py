@@ -8,7 +8,28 @@ import uproot
 from iq_root import assert_equal_datasets, load_root
 
 
-def compare(reference, candidate, chunk=131072):
+def compare_branch(old, new, path):
+    def baskets(branch):
+        for index in range(branch.num_baskets):
+            values = branch.basket(index).array(library="np")
+            if len(values):
+                yield values
+
+    before, after = baskets(old), baskets(new)
+    left, right = next(before, None), next(after, None)
+    matched = 0
+    while left is not None and right is not None:
+        count = min(len(left), len(right))
+        if left.dtype != right.dtype or left[:count].tobytes() != right[:count].tobytes():
+            raise ValueError(f"BurstV32 payload differs at {path}, rows {matched}:{matched+count}")
+        matched += count
+        left = next(before, None) if len(left) == count else left[count:]
+        right = next(after, None) if len(right) == count else right[count:]
+    if left is not None or right is not None or matched != old.num_entries:
+        raise ValueError(f"BurstV32 basket entries differ at {path}")
+
+
+def compare(reference, candidate):
     with uproot.open(reference) as before, uproot.open(candidate) as after:
         for file in (before, after):
             if json.loads(str(file["__iq_schema__"]))["product_schema"] != "3.1":
@@ -38,14 +59,8 @@ def compare(reference, candidate, chunk=131072):
                     or x.typenames() != y.typenames()):
                 raise ValueError(f"BurstV32 table schema or length differs at {path}")
             fields = x.keys()
-            for start in range(0, x.num_entries, chunk):
-                end = min(start+chunk, x.num_entries)
-                options = dict(entry_start=start, entry_stop=end, library="np", array_cache=None)
-                old_chunk, new_chunk = x.arrays(fields, **options), y.arrays(fields, **options)
-                for field in fields:
-                    old_values, new_values = old_chunk[field], new_chunk[field]
-                    if old_values.dtype != new_values.dtype or old_values.tobytes() != new_values.tobytes():
-                        raise ValueError(f"BurstV32 payload differs at {path}/{field}, rows {start}:{end}")
+            for field in fields:
+                compare_branch(x[field], y[field], f"{path}/{field}")
             entries[path] = x.num_entries
             branches += len(fields)
     return dict(native_datasets_equal=native, extension_branches_equal=branches,
