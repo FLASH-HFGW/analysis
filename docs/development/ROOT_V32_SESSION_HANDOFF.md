@@ -64,13 +64,13 @@ any retry.
 
 ## Seven-item project checklist
 
-1. **Done** Preserve the reference and the validated bounded-memory output.
-2. **Done** Complete the bounded-memory implementation, exact local regression and independent waveform audit.
-3. **Done** Audit CPU use and keep one processing worker with one requested CPU.
-4. **Next** Reconcile exact Condor attempts and publication state, then repair and exercise the one-shot audit without submission.
-5. **Pending** If recovery remains unavailable and all gates pass, submit one Run 05001 validation job and verify the live settings and successful transfer.
-6. **Pending** Validate the returned product, publish under exclusive-create protection and verify the destination checksum and receipt.
-7. **Pending** Report actual resources and propose a gradual Stage A restart with independent RAW staging limits. Keep admission closed pending approval.
+1. **Done** Complete bounded-memory optimization and preserve the validated reference and output.
+2. **Partial** Reconcile 8765 and correct output transfer. Live checks verified the HOLD and incomplete spool. The corrected audit and 4,096 MiB descriptor passed. Administrator recovery remains open and live transfer is pending.
+3. **Done for the current path** Keep one processing worker and one requested CPU. Defer further CPU optimization.
+4. **Pending** Complete one verified HTCondor reconstruction and experimental publication. A single Run 05001 replacement passed read-only preflight and awaits authorization.
+5. **Pending** Study storage optimization. Preserve all 3/5/7-RMS catalogs and evaluate omitting waveforms selected exclusively by 3-RMS coincidences.
+6. **Pending** Resume Stage A gradually for Runs 05000–05205 after verified publication and approval. Admission remains closed.
+7. **Pending** Consolidate the experimental worktree and investigate the elevated Run 05001 coincidence rates.
 
 ## Resume in a fresh session
 
@@ -98,32 +98,38 @@ condor_status -constraint 'PartitionableSlot =?= true && State == "Unclaimed" &&
   -af Name Cpus Memory Disk
 ```
 
-The immediate blocker is the prepared driver's `transfer_hold` check
-in `validate_one.py`. Condor JSON exports `Requirements` as
-`/Expr(...)/` with a `NumJobStarts == 0` predicate. The guard checks
-Python identity with `False` and rejects the held job. Verify the same
-exact attempt, one start, transfer HOLD and absence of an assigned
-starter. Check the site predicate using the ClassAd or the separately
-evaluated `condor_q 8765.0 -af Requirements` output. If the site has
-moved 8765 to history, reconcile terminal status against its preserved
-ClassAd and transfer log. Keep the audit fail-closed and test it in a
-read-only mode before invoking the driver. Also check for a complete
-authorized recovery or a new publication since this checkpoint.
+The original runtime driver's preflight compared the JSON Requirements
+value with Python `False`. HTCondor JSON carries the raw ClassAd as
+`/Expr(...)/`. The repaired driver is
+`campaign/root_v32/validate_one.py`. It asks Condor to evaluate
+`Requirements =?= false` for the exact held attempt, then matches the
+complete raw expression against the preserved ClassAd with the reviewed
+`NumJobStarts == 0` conjunct. A missing, changed or non-false expression
+fails preflight. If 8765 moves to history, reconcile that record against
+the preserved HOLD and transfer failure before proceeding.
+
+The read-only audit passed for 12 persisted prior states and 63
+resource-fit unclaimed slots. It verified the size and SHA-256 of the
+incomplete spool and found no Run 05001 publication or replacement
+journal. The historical submission journal in the bounded-memory
+validation directory identifies 8765 itself. No campaign controller
+or active worker was found. Execute-side recovery remains open.
 
 Commit `740f42c` sets `max_transfer_output_mb = 4096`. The existing
 dry run shows `RequestCpus=1`, `RequestMemory=4608`,
 `RequestDisk=33554432` and `MaxTransferOutputMB=4096`. The 4,096 MiB
 applies to the total output sandbox. The site default is 1,024 MiB.
 After reconciliation and approval under the existing single-job
-authorization, use the repaired driver below. It takes the existing
-campaign lock and can submit immediately if the gates pass. If a
+authorization, use the repaired driver below without `--audit-only`. The audit command
+shown takes the existing campaign lock and only reads the runtime and
+Condor state. If a
 journal appears, reconcile its exact attempt and queue/history before
 re-entering the driver. Keep the journal and all existing attempts.
 
 ```bash
 cd /tmp/flash-root-v32
 export PYTHONPATH="/tmp/flash-v32-results/deps:/cvmfs/sft-flash.infn.it/package/python3.9/site-packages:$PWD/examples:$PWD/campaign/root_v32"
-python3 -u "$control/validate_one.py" "$runtime"
+python3 -u campaign/root_v32/validate_one.py "$runtime" --audit-only
 ```
 
 Verify the live job advertises the four requested values. A rejection,
