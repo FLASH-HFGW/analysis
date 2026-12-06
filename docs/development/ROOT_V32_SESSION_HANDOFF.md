@@ -69,7 +69,7 @@ any retry.
 3. **Done for the audit and local prototype** Three-mode deferred replay passed exact Run 05001 validation. Keep the deployed one-CPU profile. A four-CPU pilot would require separate authorization and a capped-memory test.
 4. **Done** Complete one verified HTCondor reconstruction and experimental publication. Run 05001 was published from cluster 8766.0.
 5. **Integrated and locally validated** FULL and COMPACT preserve all catalogs on Run 05001. Integrated COMPACT saved 70.68%. FULL remains the default pending an authorized multi-run experimental pilot.
-6. **Pending** Resume Stage A gradually for Runs 05000–05205 after verified publication and approval. Admission remains closed.
+6. **Pending** Resume Stage A gradually for Runs 05000–05205 after approval. Two local COMPACT workers passed at 2,816 MiB each. Execute-node validation is pending and admission remains closed.
 7. **Pending** Consolidate the experimental worktree and investigate the elevated Run 05001 coincidence rates.
 
 ## Resume in a fresh session
@@ -371,3 +371,51 @@ behavior and confirms which analyses need low-threshold waveforms.
 Keep current Condor memory, disk and transfer limits for that pilot.
 No jobs were submitted, Stage A remains closed, and neither reference
 ROOT was modified.
+
+## Two-job memory qualification, 6 December 2026
+
+The clean experimental checkout was at `0d3af8a` before this
+documentation update. The campaign queue showed only 8766.0 Completed
+with its validated 1 CPU, 4,608 MiB requested memory, 32 GiB disk and
+4,096 MiB transfer cap. No campaign controller was found. The regular
+batch descriptor still emits 4 GiB and per-run disk; the 4,608 MiB
+and 32 GiB values are specific to the validated one-shot profile.
+No submit descriptor or campaign admission setting was changed.
+
+The live collector showed 77 visible partitionable parent slots on
+77 hosts, each advertising 8 CPUs and a total of 6,000 MiB. All 77
+advertised at least 2 CPUs, 5,888 MiB and 64 GiB free slot disk while
+unclaimed at the final snapshot. Earlier ads for 8514, 8684, 8765 and
+8766 all show 128 MiB provisioned above the request. Under the same
+site behavior, a request of 2,816 MiB projects to 2,944 MiB
+provisioned per job, or 5,888 MiB per pair, leaving 112 MiB of
+advertised slot memory. Confirm this allocation and the effective
+worker cap on the actual execute node.
+
+Two simultaneous local COMPACT Run 05001 workers used separate
+systemd cgroups with `MemoryMax=2816M` and `MemorySwapMax=0`, one
+pinned CPU each, and serialized local staging of the same verified
+RAW. Each worker reached 2,816 MiB of charged cgroup memory, with
+2,056 and 18,208 max events and zero OOM events or kills. The two
+scope limits total 5,632 MiB. Worker wall times were 1,412.40 and
+1,457.31 seconds. Peak individual RSS was 1.36 and 1.37 GiB.
+Sampled scratch peaks were 16.86 GiB each including staged RAW and
+open spool. Time-aligned aggregate scratch peaked at 32.83 GiB.
+Both jobs matched 67 official v3.1 datasets and passed exact COMPACT
+regression including 84 Burst branches. Independent MIDAS checks
+covered all 19,272,314 retained time positions on each worker.
+The local test did not enforce a node-wide 6,000 MiB cap or exercise
+GFAL, CEDAR, or Condor slot partitioning. The two workers used the
+same Run 05001 workload. CPU and shared storage results apply to the
+submit host benchmark.
+
+Evidence is preserved under
+`/home/mazzitel/HFGW/analysis-work/root-v32-05001-storage-study-b091007/memory-pair-2816`.
+For a separately authorized execute-node pilot, request 1 CPU,
+2,816 MiB memory and 32 GiB disk per COMPACT job and retain the
+4,096 MiB transfer cap. Verify space for two disk reservations and
+one active RAW stage-in across the pilot. Monitor cgroup reclaim and
+OOM counters, RAW and output transfer rates, and concurrent scratch
+and disk I/O. Use a representative second run before scaling.
+Keep FULL at the validated 4,608 MiB one-shot profile and leave
+batch defaults unchanged. Stage A admission remains closed.
