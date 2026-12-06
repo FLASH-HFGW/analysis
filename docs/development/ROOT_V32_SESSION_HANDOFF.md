@@ -493,3 +493,14 @@ and inspect leaf and ancestor cgroup limits, swap and event counters
 from both probes. Missing or unlimited memory enforcement does not
 qualify the reconstruction pilot. The sleeping probes do not stress
 memory or scratch. Stage A remains closed.
+
+## Canonical storage plan
+
+The target GPFS namespace is `analysis/autoreco/Run3/v3.2/`.
+Canonical publication will require validated, checksum-verified ROOT
+and an atomically installed provenance and policy receipt. Keep
+experimental outputs separate and FULL as the default. The plan also
+records consumers of the flat v3.1 namespace and the staged migration
+to `analysis/autoreco/Run3/v3.1/`. Production settings and archive
+files are unchanged and Stage A remains closed.
+See the [storage and consumer migration plan](../ROOT_V3_2_STORAGE_PLAN.md).
