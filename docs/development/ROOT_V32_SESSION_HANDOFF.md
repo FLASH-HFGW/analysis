@@ -69,7 +69,7 @@ any retry.
 3. **Done for the audit and local prototype** Three-mode deferred replay passed exact Run 05001 validation. Keep the deployed one-CPU profile. A four-CPU pilot would require separate authorization and a capped-memory test.
 4. **Done** Complete one verified HTCondor reconstruction and experimental publication. Run 05001 was published from cluster 8766.0.
 5. **Integrated and locally validated** FULL and COMPACT preserve all catalogs on Run 05001. Integrated COMPACT saved 70.68%. FULL remains the default pending an authorized multi-run experimental pilot.
-6. **Pending** Resume Stage A gradually for Runs 05000–05205 after approval. Two local COMPACT workers passed at 2,816 MiB each. Execute-node validation is pending and admission remains closed.
+6. **Pending** Qualify the paired COMPACT pilot and Stage A, then prepare the full Run 3 reprocessing campaign. The read-only discovery snapshot is complete. Execute-node validation and release approval remain pending.
 7. **Pending** Consolidate the experimental worktree and investigate the elevated Run 05001 coincidence rates.
 
 ## Resume in a fresh session
@@ -528,3 +528,43 @@ had no Tier-1 bearer credential and the real read-only GFAL stat
 returned HTTP 401. Actual remote rename and visibility are unverified,
 so canonical promotion is NO-GO. No canonical files were written,
 no jobs were submitted and Stage A remains closed.
+
+## Full Run 3 reprocessing objective
+
+After v3.2 qualification and a separate release decision, replace
+v3.1 as the official Run 3 autoreconstruction version and reprocess
+the full dataset. Keep v3.1 files and release pointers for rollback.
+The canonical destination remains `analysis/autoreco/Run3/v3.2/`
+and production storage transfers remain GFAL-only. Keep FULL as
+default until multi-run COMPACT science and resource review.
+See the [full Run 3 campaign plan](../ROOT_V3_2_RUN3_REPROCESSING.md).
+
+The discovery snapshot spans observed identities 01148–05240 and
+contains 4,068 runs, 4,048 discovery candidates and 20 blocked
+identities. Two discovery candidates lack a flat v3.1 reference.
+Per-run GFAL checksums, BOR/configuration admission checks, and
+canonical v3.2 receipt reconciliation remain to be done. The inventory
+and verified SHA-256 sidecar are under
+`/home/mazzitel/HFGW/analysis-runtime/root-v32/run3-reprocessing-planning`.
+
+The exact production Tier-1 OAuth scope query succeeded. Probe
+8767.0 was held 13/2 with zero starts because non-spooled sandbox
+files were unavailable to the remote schedd. The attempt was
+preserved. The spooled diagnostic-only replacement 8768.0 received
+Tier-1 credentials through Condor, ran once and exited zero.
+The authenticated GFAL probe verified vacant rename, rejection of
+rename onto an occupied target with both objects unchanged, and
+receipt-last recovery of a ROOT-only fixture in the isolated
+experimental namespace. The returned report is
+`gfal-probe-8768.json` in the planning directory. No tokens were
+recorded. The probe did not exercise canonical permissions or prove
+concurrent reader visibility; qualify those and exclusive writer
+authorization before enabling canonical promotion.
+
+The offload-753 two-slot diagnostic tag was absent in queue and
+history. The parent was unclaimed with 8 CPUs and 6,000 MiB.
+The resource-qualified pair still needs actual simultaneous slot,
+scratch and effective cgroup verification. Then use the prepared
+05002 and 05050 COMPACT pilot with serialized RAW stage-in and
+per-run exact references. No reconstruction jobs were submitted
+and production and Stage A were not restarted.
