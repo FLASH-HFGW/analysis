@@ -419,3 +419,45 @@ OOM counters, RAW and output transfer rates, and concurrent scratch
 and disk I/O. Use a representative second run before scaling.
 Keep FULL at the validated 4,608 MiB one-shot profile and leave
 batch defaults unchanged. Stage A admission remains closed.
+
+### Prepared two-run COMPACT pilot
+
+Drafts are in `/tmp/flash-v32-two-job-plan.2OTXYb`, pinned to
+`5337e34`. The two inventory-eligible runs are 05002 and 05050.
+Both have official v3.1 reference ROOTs. No previous experimental
+attempt was found in the local runtime, queue or history, and both
+experimental publication destinations were absent. Both descriptors
+passed `condor_submit -dry-run` with 1 CPU, 2,816 MiB, 32 GiB,
+4,096 MiB total output transfer and COMPACT policy. The dry run
+does not establish remote provisioning or cgroup enforcement.
+
+Candidate host `offload-753.condor.psge.cloud.infn.it` advertised
+8 CPUs, 6,000 MiB and 1,788,203,672 KiB slot disk unclaimed.
+The 128 MiB historical uplift projects to two 2,944 MiB slots,
+leaving 112 MiB in the parent. The direct read-only startd config
+query could not connect. Effective memory and swap limits, actual
+allocation for this request, and physical scratch availability
+remain unverified. **NO-GO for submission** until site evidence
+confirms the limits and at least 64 GiB actual free execute scratch
+for the pair. Recheck the parent and sibling slots before admission.
+
+Use a dedicated pilot journal and the campaign lock. Reserve and
+reconcile each exact attempt before submitting. Pin both to the same
+verified machine. Admit 05002 first and verify allocation and worker
+cgroup telemetry. Admit 05050 only while 05002 is running on that host,
+after the first RAW checksum, size and BOR checks and
+`FlashV32Staged = true`. Recheck enough residual memory, CPU and
+scratch. Stop on a mismatch, hold, disconnect, ambiguity or insufficient
+remaining headroom. The second job must not follow the first to another
+machine or launch a second simultaneous RAW stage-in.
+
+For each run, require terminal exit zero, complete output and receipt,
+exact attempt/policy/size/SHA-256, EOR and independent retained-waveform
+MIDAS checks. Compare all 67 native datasets to the official reference.
+Before publishing, establish a preserved per-run FULL reference and
+independently derive the COMPACT interval union and reference mapping
+from it. Verify every ordered science column and all retained ADC
+against that reference. Publish only verified outputs through the
+existing exclusive-create experimental publisher, with the publication
+lock and archive size/digest/receipt readback. FULL remains the default.
+No jobs were submitted and Stage A remains closed.
