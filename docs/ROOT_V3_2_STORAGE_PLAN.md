@@ -81,3 +81,35 @@ remain to be inventoried.
    legacy paths only after consumer signoff and explicit approval.
 
 This is a plan. Archive paths and production settings were left as found.
+
+## Implemented promotion command
+
+`campaign/root_v32/promote_canonical.py` is separate from the
+experimental publisher. It requires a completed, validated experimental
+attempt, both matching experimental receipts and the experimental
+archive SHA-256. It reruns native and exact same-policy ROOT comparisons
+against the official native reference and an independently approved
+same-policy ROOT reference supplied with SHA-256. It checks worker
+exit, policy, run, inventory configuration, software, RAW and EOR
+identity, and the independent waveform audit count. Historical worker
+receipts without an explicit waveform policy are treated as FULL.
+
+The canonical writer accepts `--gpfs-root` only for an existing native
+GPFS destination. Under a per-run lock it persists a hidden intent record,
+installs a verified file via no-overwrite hard link, then installs the
+public receipt last. Files and directory entries are synchronized.
+The intent binds any interrupted publication to the same attempt, policy,
+reference and output identity. Unknown or conflicting state stops writes.
+
+Use `--validate-only` to exercise the scientific gate without a GPFS
+destination. Set `PYTHONPATH` to the worker dependencies,
+`examples` and `autoreco` before invoking the command. The experiment
+remains the source of record.
+
+Native GPFS qualification is pending. On an authorized GPFS scratch
+directory, run `test_promote_canonical` with
+`FLASH_V32_PROMOTION_TEST_DIR` pointing at that directory, and check
+contention between clients on separate hosts before activating
+canonical writes. Local XFS tests cover no-overwrite hard links,
+conflicting writers, idempotency, digest rejection, and abrupt process
+exit after the ROOT link and before the receipt.

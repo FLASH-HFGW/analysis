@@ -504,3 +504,16 @@ records consumers of the flat v3.1 namespace and the staged migration
 to `analysis/autoreco/Run3/v3.1/`. Production settings and archive
 files are unchanged and Stage A remains closed.
 See the [storage and consumer migration plan](../ROOT_V3_2_STORAGE_PLAN.md).
+
+### Canonical publisher implementation
+
+The separate command `campaign/root_v32/promote_canonical.py` implements
+native GPFS promotion with staged SHA-256 readback, per-run locking,
+a durable intent, no-overwrite links and receipt-last commit. FULL
+remains the default. Local XFS tests passed, including concurrent
+writers and process interruption between installing the ROOT and the
+receipt. Run 05001 passed the read-only promotion validation against
+the preserved FULL reference. No canonical file was written. The
+available archive view is rclone FUSE and no native GPFS is mounted
+on the submit host. Canonical promotion remains NO-GO pending
+native GPFS tests on an authorized scratch namespace.
