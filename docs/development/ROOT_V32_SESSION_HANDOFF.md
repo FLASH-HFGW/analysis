@@ -673,3 +673,28 @@ credential's effective GFAL principal and the full set of effective
 canonical write grants. Obtain an existing authenticated worker
 context or explicit authorization for a validation-only diagnostic
 and rerun the pinned command. First publication remains NO-GO.
+
+### Validation-only diagnostic submission
+
+The authorized single-proc `t1` job passed submit dry-run. The live
+spooled submission failed before queue commit with “The input file
+size is larger than 10MB”. The requested 8192 MiB transfer setting
+did not lift that submit-side limit. No matching queue or history
+record was found. Evidence and the prepared command are under
+`run3-reprocessing-planning/validate-05001-full-e2b6816/`.
+
+Publication remains NO-GO. Obtain an approved execute-node read path
+for the pinned independent FULL reference, or have site operations
+approve a larger input transfer. The candidate itself can be staged
+from the existing experimental archive via GFAL and checked against
+its receipt once the worker has credentials. The prepared diagnostic
+runs the publisher's validation gate and then checks canonical
+directory visibility and target absence with GFAL read operations.
+Neither check ran because submission was rejected.
+
+GFAL evidence from diagnostic 8772 establishes write capability for
+that authenticated context at the tested location. GFAL reads can
+confirm current visibility and target occupancy. Storage operations
+must confirm the mapped storage identity and effective write grants
+across the canonical namespace, including inherited ACLs and group
+membership, before relying on the single-writer guarantee.
