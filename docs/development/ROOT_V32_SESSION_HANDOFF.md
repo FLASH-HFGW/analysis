@@ -568,3 +568,37 @@ scratch and effective cgroup verification. Then use the prepared
 05002 and 05050 COMPACT pilot with serialized RAW stage-in and
 per-run exact references. No reconstruction jobs were submitted
 and production and Stage A were not restarted.
+
+### Authenticated visibility and execute-node diagnostics
+
+The v3.1 Tier-1 workflow uses HTCondor OAuth service `t1` with
+`profile,email,openid,offline_access` and worker-delivered credentials.
+The exact-scope query on ui.cloudcnaf reported a valid credential.
+No interactive renewal was needed and no tokens were copied or recorded.
+
+Authenticated diagnostic 8770.0 exited zero. An independent reader
+loop made 11 uncommitted observations in the isolated experimental
+GFAL namespace and verified the committed receipt and ROOT checksum
+after receipt promotion. Read-only GFAL listing did not find the
+canonical v3.2 directory. Exclusive canonical writer permissions
+and visibility under the canonical ACL remain unverified. No
+canonical objects were created.
+
+Both 8769 processes completed with exit zero after overlapping for
+four minutes. The collector showed `slot1_1` and `slot1_2` under
+offload-753 parent SlotID 1. Each received one CPU, 2,944 MiB
+provisioned memory and 32 GiB disk; the Condor parent retained
+112 MiB. Execute-side XFS reported 1,849,285,558,272 bytes free.
+Both probes reported the same visible cgroup path with an unlimited
+leaf and a shared-looking 4,613,734,400-byte (4,400 MiB) ancestor,
+swap cap zero and no OOMs during the idle test. These observations
+do not establish independent 2,816 MiB worker caps or a sufficient
+aggregate cap for reconstruction. Ask site operations to map the
+dynamic slots to their effective cgroups and confirm the paired
+limit before authorizing 05002/05050. Archive writer qualification
+also remains open. Canonical and paired COMPACT production are NO-GO.
+
+Evidence is under
+`/home/mazzitel/HFGW/analysis-runtime/root-v32/run3-reprocessing-planning/diagnostics-8769-8770`.
+No reconstruction was submitted, no production ROOT was published,
+and Stage A remains closed.
