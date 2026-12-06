@@ -1,0 +1,14 @@
+universe = vanilla
+executable = probe.sh
+output = diag.$(Cluster).$(Process).out
+error = diag.$(Cluster).$(Process).err
+log = diag.$(Cluster).log
+requirements = TARGET.Machine == "offload-753.condor.psge.cloud.infn.it"
+request_cpus = 1
+request_memory = 2816MB
+request_disk = 32GB
+max_transfer_output_mb = 4096
+should_transfer_files = YES
+when_to_transfer_output = ON_EXIT
++FlashV32NodeDiagnostic = true
+queue 2

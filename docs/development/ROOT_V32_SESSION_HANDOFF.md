@@ -461,3 +461,35 @@ against that reference. Publish only verified outputs through the
 existing exclusive-create experimental publisher, with the publication
 lock and archive size/digest/receipt readback. FULL remains the default.
 No jobs were submitted and Stage A remains closed.
+
+### Execute-node diagnostic plan for offload-753
+
+The dedicated lightweight pair is in `diagnostics/offload-753`.
+Both ads passed `condor_submit -dry-run` with 1 CPU, 2,816 MiB and
+32 GiB per process. The target parent `slot1` was unclaimed and
+advertised 8 CPUs, 6,000 MiB and 1,788,203,672 KiB disk. There is
+no actual dynamic-slot or cgroup result yet. GO for this diagnostic
+after explicit submit authorization. NO-GO for the COMPACT pilot
+until execute evidence passes. The diagnostic uses a separate tag
+and performs no reconstruction, RAW staging or publication.
+
+After authorization, use a fresh output directory and keep the logs.
+
+```bash
+diagnostic=$(mktemp -d /tmp/flash-v32-offload753.XXXXXX)
+cp /tmp/flash-root-v32/diagnostics/offload-753/{pair.sub,probe.sh} "$diagnostic/"
+cd "$diagnostic"
+condor_submit -dry-run prepared.classads pair.sub
+condor_submit -terse pair.sub
+```
+
+Record the returned cluster ID. While the probes sleep, capture
+the queue and collector ads together. Both processes must be Running
+simultaneously on distinct dynamic children with the same machine and
+parent SlotID. Use `MemoryProvisioned` and `DiskProvisioned` from the
+job ads and CPU, memory and disk from the dynamic slot ads. Compare
+available physical scratch from the probe with the paired reservation
+and inspect leaf and ancestor cgroup limits, swap and event counters
+from both probes. Missing or unlimited memory enforcement does not
+qualify the reconstruction pilot. The sleeping probes do not stress
+memory or scratch. Stage A remains closed.
