@@ -602,3 +602,20 @@ Evidence is under
 `/home/mazzitel/HFGW/analysis-runtime/root-v32/run3-reprocessing-planning/diagnostics-8769-8770`.
 No reconstruction was submitted, no production ROOT was published,
 and Stage A remains closed.
+
+### Canonical GFAL write qualification
+
+The existing canonical `Run3/v3.2/` directory passed the authenticated
+small-fixture qualification. Diagnostic 8772.0 uploaded and promoted
+a 42-byte test file, verified SHA-256 by readback, and confirmed receipt
+visibility after 11 uncommitted observations. Test files and the
+qualification directory were removed and verified absent. The earlier
+8771 fixture files were removed before its unavailable cleanup command
+failed; diagnostic 8773.0 verified and removed the remaining empty
+directory. Reports are in the Run 3 planning directory.
+
+GO for the tested GFAL write, integrity, visibility and cleanup
+operations. Exclusive writer ACL ownership and the provisioned
+single-writer service remain to be confirmed before canonical
+production promotion. No production ROOT was published, and Stage A
+remains closed.
