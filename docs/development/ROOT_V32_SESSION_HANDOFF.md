@@ -698,3 +698,26 @@ confirm current visibility and target occupancy. Storage operations
 must confirm the mapped storage identity and effective write grants
 across the canonical namespace, including inherited ACLs and group
 membership, before relying on the single-writer guarantee.
+
+### Small-input GFAL validation diagnostic
+
+The rejected sandbox included two oversized inputs, the 1,924,704,300-byte
+candidate and the 1,906,078,283-byte independent FULL reference.
+The replacement in `run3-reprocessing-planning/validate-05001-full-gfal/`
+passed Condor dry-run with approximately 5.13 MB of script and archives.
+It uses worker-delivered `t1` to download both ROOT files directly from
+the existing DAVS endpoint. The wrapper verifies the independent
+reference SHA-256, then the publisher verifies candidate SHA-256,
+experimental archive and receipts, exact science and provenance.
+A final GFAL read checks canonical visibility and target occupancy.
+
+The verified candidate URI is the experimental publication. The
+pinned independent reference is documented only on the submit host,
+and the submit session has no authenticated `t1` context for staging
+it to an approved noncanonical location. Supply its approved
+worker-readable DAVS URL, or arrange authenticated staging of the
+unchanged reference through storage operations. Then run one
+`condor_submit -spool -terse "reference_url=$reference_davs_url" validate.sub`
+from the prepared directory. No live replacement was submitted.
+Exclusive canonical write grants remain a separate administrative
+confirmation.
