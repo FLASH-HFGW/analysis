@@ -656,3 +656,20 @@ commits through `9f0c120` were local. The fast-forward dry run passed.
 Use `git push origin HEAD:refs/heads/experimental/root-v32` when
 authorized. The server will reject a non-fast-forward update.
 Production promotion, Condor submission and Stage A remain gated.
+
+### Remote backup and authenticated preflight
+
+The normal fast-forward push advanced origin from `8cf6dc5` to
+`f364185`; `git ls-remote` confirmed the remote tip. A verified
+complete-history bundle for `f364185` is in the persistent planning
+directory as `experimental-root-v32-f364185.4pAsSJ.bundle`.
+
+The exact-scope HTCondor OAuth `t1` query succeeded. The submit shell
+has no worker-delivered `_CONDOR_CREDS/t1.use`. The Run 05001 FULL
+`--validate-only` command stopped at archive initialization before
+scientific or remote checks. Diagnostic 8772 remains the evidence
+of canonical write access. Storage operations must confirm the
+credential's effective GFAL principal and the full set of effective
+canonical write grants. Obtain an existing authenticated worker
+context or explicit authorization for a validation-only diagnostic
+and rerun the pinned command. First publication remains NO-GO.
