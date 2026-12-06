@@ -9,8 +9,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "examples"))
 from iq_root import assert_equal_datasets, load_root
 
 
-def compare(candidate, run):
-    reference = Path("/home/mazzitel/flash-data/analysis/autoreco/Run3") / f"run{run:05d}_iq_v3.1.root"
+def compare(candidate, run, *, reference=None):
+    reference = reference or Path("/home/mazzitel/flash-data/analysis/autoreco/Run3") / f"run{run:05d}_iq_v3.1.root"
     with uproot.open(reference) as before, uproot.open(candidate) as after:
         for file in (before, after):
             if json.loads(str(file["__iq_schema__"]))["product_schema"] != "3.1":

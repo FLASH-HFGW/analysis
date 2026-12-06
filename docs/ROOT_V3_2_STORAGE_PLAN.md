@@ -11,37 +11,38 @@ Keep development and alternate products in the experimental attempt
 namespace. Use separate destination configuration and write permissions
 for canonical promotion.
 
-## Canonical publication changes
+## Production transfer and publication contract
 
-- Add a dedicated v3.2 promotion entry point with a fixed versioned
-  destination and a per-run lock covering lookup, promotion and receipt
-  reconciliation. Keep the existing experimental publisher separate.
+**All production storage transfers use GFAL.** Use `gfal-copy` and the
+appropriate `gfal-*` operations with the existing Run 3 DAVS endpoint,
+Tier-1 bearer credential and certificate configuration. rclone FUSE
+is for interactive inspection and testing only. Native GPFS mounts
+are not required for publishing.
+
+- Use the dedicated v3.2 promotion entry point with the fixed versioned
+  destination and one authorized writer. Give only that writer's
+  credential canonical write access. Every invocation uses the same
+  durable local state directory and per-run lock. An existence check
+  and a remote rename do not provide compare-and-swap protection against
+  writers that bypass this lock.
 - Require a successful exact attempt and complete, validated output.
   Verify run, attempt, worker exit, software and configuration identity,
   RAW checksum and EOR, native dataset compatibility, ordered Burst
   science and policy-specific waveform/reference validation. Check the
   declared policy against both the worker receipt and ROOT schema.
-- Stage the ROOT and receipt under unique hidden names on the destination
-  filesystem. Verify the staged ROOT size and SHA-256 by readback.
-  Atomically promote the complete ROOT with a backend-tested
-  no-overwrite operation. Verify the final object identity, then atomically
-  install the receipt as the commit marker. Readers require the matching
-  receipt before treating a ROOT as published. Each promotion is atomic,
-  and the receipt defines visibility of the two-file publication.
+- Upload ROOT and receipt under unique hidden endpoint names using
+  GFAL. Check transport size and Adler-32 and download each staged
+  object with GFAL to confirm SHA-256. Under the writer lock, check
+  destination absence before rename, read the final ROOT back, and
+  promote the receipt last. Readers require a parseable matching
+  receipt and verified object identity before accepting publication.
+  Qualify actual rename visibility on the endpoint before activation.
 - Record run, attempt and job identity, software commit and bundle,
   configuration digest, RAW URI and checksum, ROOT size and SHA-256,
-  native and extension schema, FULL or COMPACT policy and validation
-  evidence in the receipt. Exact retries are idempotent. Conflicting
-  files or receipts stop promotion. Reconcile a ROOT without a receipt
-  against the durable promotion journal and verified digest before
-  installing the missing receipt.
-- Test the actual native GPFS or authorized storage endpoint for atomic
-  no-overwrite promotion, including concurrent writers and interruption
-  before receipt installation. The existing experimental publisher
-  streams directly to its final filename; its exclusive create alone
-  does not prevent partial visibility. The v3.1 GFAL staging and rename
-  implementation is a reference. Verify semantics for the chosen backend;
-  the submit-host archive view is an rclone FUSE mount.
+  schemas, FULL or COMPACT policy and validation evidence in the
+  receipt. Exact retries are idempotent. Conflicts stop promotion.
+  A ROOT without a receipt requires a matching durable intent and
+  verified digest before the receipt can be installed.
 
 ## v3.1 consumer audit
 
@@ -94,22 +95,30 @@ exit, policy, run, inventory configuration, software, RAW and EOR
 identity, and the independent waveform audit count. Historical worker
 receipts without an explicit waveform policy are treated as FULL.
 
-The canonical writer accepts `--gpfs-root` only for an existing native
-GPFS destination. Under a per-run lock it persists a hidden intent record,
-installs a verified file via no-overwrite hard link, then installs the
-public receipt last. Files and directory entries are synchronized.
-The intent binds any interrupted publication to the same attempt, policy,
-reference and output identity. Unknown or conflicting state stops writes.
+The writer uses the fixed DAVS `Run3/v3.2` endpoint. Its state and locks
+live in `analysis-runtime/root-v32/canonical-publisher` on the existing
+submit host. Provision this directory for the designated writer and
+verify the canonical endpoint ACL before activation. Official reference
+and experimental publication reads use GFAL in the validation gate.
+Use `--validate-only` for the scientific gate without canonical writes.
 
-Use `--validate-only` to exercise the scientific gate without a GPFS
-destination. Set `PYTHONPATH` to the worker dependencies,
-`examples` and `autoreco` before invoking the command. The experiment
-remains the source of record.
+The isolated test command is:
 
-Native GPFS qualification is pending. On an authorized GPFS scratch
-directory, run `test_promote_canonical` with
-`FLASH_V32_PROMOTION_TEST_DIR` pointing at that directory, and check
-contention between clients on separate hosts before activating
-canonical writes. Local XFS tests cover no-overwrite hard links,
-conflicting writers, idempotency, digest rejection, and abrupt process
-exit after the ROOT link and before the receipt.
+```bash
+PYTHONPATH="/path/to/worker-dependencies:$PWD/examples:$PWD/autoreco" \
+  python3.9 campaign/root_v32/promote_canonical.py --probe-endpoint > endpoint-report.json
+```
+
+Run it with the existing `_CONDOR_CREDS/t1.use` bearer credential
+context. It writes tiny fixtures in a uniquely named subdirectory of
+the experimental `.gfal-qualification` namespace, tests vacant and
+occupied rename targets, reads back both outcomes, and reconciles a
+ROOT-only fixture by installing its receipt last. It preserves those
+fixtures as evidence. Verify that endpoint readers see complete objects
+during promotion and confirm exclusive writer permissions before
+accepting the report for canonical use. Local tests model both rejecting
+and overwriting endpoints, validation failures, concurrent writers and
+process interruption. An unauthenticated GFAL stat returned HTTP 401
+and no Tier-1 bearer credential was available, so remote rename and
+visibility semantics remain unverified. Canonical promotion remains
+NO-GO.

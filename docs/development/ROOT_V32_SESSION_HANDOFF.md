@@ -507,13 +507,24 @@ See the [storage and consumer migration plan](../ROOT_V3_2_STORAGE_PLAN.md).
 
 ### Canonical publisher implementation
 
-The separate command `campaign/root_v32/promote_canonical.py` implements
-native GPFS promotion with staged SHA-256 readback, per-run locking,
-a durable intent, no-overwrite links and receipt-last commit. FULL
-remains the default. Local XFS tests passed, including concurrent
-writers and process interruption between installing the ROOT and the
-receipt. Run 05001 passed the read-only promotion validation against
-the preserved FULL reference. No canonical file was written. The
-available archive view is rclone FUSE and no native GPFS is mounted
-on the submit host. Canonical promotion remains NO-GO pending
-native GPFS tests on an authorized scratch namespace.
+**Production storage transfers are GFAL-only.** Reuse the Run 3 DAVS
+endpoint, Tier-1 bearer credential and certificate configuration.
+rclone FUSE is only for interactive inspection and tests. The
+publisher runs on the existing submit host and requires no native
+GPFS mount.
+
+`campaign/root_v32/promote_canonical.py` validates the attempt and
+experimental publication over GFAL, uses GFAL staging and SHA-256
+readback, and installs the receipt last. Its fixed local state directory
+and per-run lock support a single authorized canonical writer. Require
+exclusive endpoint write permissions, verify rename visibility on an
+isolated namespace, and retain the durable intent for interrupted
+promotions. FULL remains the default.
+
+All 22 local campaign tests passed, including tests against modeled
+GFAL endpoints with rejecting and overwriting rename behavior. The
+isolated `--probe-endpoint` command is prepared. The submit session
+had no Tier-1 bearer credential and the real read-only GFAL stat
+returned HTTP 401. Actual remote rename and visibility are unverified,
+so canonical promotion is NO-GO. No canonical files were written,
+no jobs were submitted and Stage A remains closed.
