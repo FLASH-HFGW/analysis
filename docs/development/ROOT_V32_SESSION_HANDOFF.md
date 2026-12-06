@@ -619,3 +619,40 @@ operations. Exclusive writer ACL ownership and the provisioned
 single-writer service remain to be confirmed before canonical
 production promotion. No production ROOT was published, and Stage A
 remains closed.
+
+### Publisher readiness checkpoint
+
+The persistent state directory is
+`/home/mazzitel/HFGW/analysis-runtime/root-v32/canonical-publisher`,
+owned by `mazzitel:mazzitel` with mode 0700. This protects the local
+journal and per-run locks. Canonical ACL exclusivity still requires
+storage-operations confirmation. The existing v3.1 transfer uses
+HTCondor OAuth service `t1`, delivered as `_CONDOR_CREDS/t1.use`.
+Diagnostic 8772 established canonical fixture write access for that
+credential context. The current shell lacks the worker credential.
+Confirm the mapped storage principal and all effective write grants
+before treating the local lock as the sole writer coordination mechanism.
+
+Run 05001 FULL candidate is cluster 8766.0, attempt
+`3343f08cfce445e380ec2e415f192f13`, under
+`analysis-runtime/root-v32/run05000-05205/5001/`. The independent
+88bb48e reference listed above has SHA-256
+`5f1ce2ad99bbb7d23fd87eb6670d8a36c9e25a0ce9d38ef643ae2dbeef0c9b8b`.
+Confirm reference approval and run the read-only gate in the existing
+authenticated writer context:
+
+```bash
+runtime=/home/mazzitel/HFGW/analysis-runtime/root-v32
+PYTHONPATH="/tmp/flash-v32-results/deps:$PWD/examples:$PWD/autoreco" \
+  python3 campaign/root_v32/promote_canonical.py \
+  "$runtime/run05000-05205/5001/3343f08cfce445e380ec2e415f192f13" \
+  --waveform-policy FULL --validate-only \
+  --reference /home/mazzitel/HFGW/analysis-work/root-v32-05001-reference-88bb48e/results/result.root \
+  --reference-sha256 5f1ce2ad99bbb7d23fd87eb6670d8a36c9e25a0ce9d38ef643ae2dbeef0c9b8b
+```
+
+GitHub still advertises `8cf6dc5`, the December 1 push. The next 40
+commits through `9f0c120` were local. The fast-forward dry run passed.
+Use `git push origin HEAD:refs/heads/experimental/root-v32` when
+authorized. The server will reject a non-fast-forward update.
+Production promotion, Condor submission and Stage A remain gated.
