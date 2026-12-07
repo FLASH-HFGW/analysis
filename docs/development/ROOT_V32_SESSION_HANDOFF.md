@@ -990,3 +990,52 @@ and ClassAd samples are in the prepared directory. Monitor
 `stage-a-validation.log` for serial independent FULL construction,
 exact checks and experimental acceptance. The cohort has no retry
 authorization. The next cohort is NO-GO while these checks are pending.
+
+### Read-only post-reboot recovery check on 7 December 2026
+
+The PSGE schedd responded with 11 completed and 16 held jobs, with zero
+idle or running. GFAL 1.9.1 listed the experimental DAVS prefix, the
+archive mount was readable, and the exact-scope Condor OAuth query
+reported a valid t1 credential. All four Stage A jobs recorded successful
+worker RAW stage-in and matching pinned Adler-32 values. Fresh worker
+credential delivery was not exercised during this check.
+
+| Run | Cluster | Exit | Native datasets matched | Worker-audited ADC samples | Recomputed ROOT SHA-256 |
+| --- | --- | ---: | ---: | ---: | --- |
+| 05003 | 8778.0 | 0 | 67 | 19,538,228 | `822bcc237d00c6db4117b27073a7fbdf00c7729b8ddb0fb1b446170b8abf3fd5` |
+| 05052 | 8779.0 | 0 | 67 | 20,757,742 | `2db76bd1d681b789a7b76831da0d39a6299529b16581a1866fb33b3713d5572d` |
+| 05155 | 8780.0 | 0 | 67 | 19,801,901 | `ce0f14fe60e82f5c0ce4ec0e55270670e56fc70f83c691ef32589bf365774919` |
+| 05204 | 8781.0 | 0 | 67 | 21,479,176 | `3bf015e1a1f0a5cdca6a4463ef99419db0f741324d9591467be0b2c8b1f6b2b2` |
+
+Each worker started once on its assigned node and exited without a
+signal. All four returned COMPACT ROOTs match the worker receipts and
+`stage-a-returned-native.jsonl`. Those receipts record the EOR digests
+and worker waveform audits. The independent 84-branch exact COMPACT
+projection and direct RAW waveform comparisons remain pending for all
+four runs. The 05003 FULL build stopped with staged RAW and a temporary
+baseline, with empty reconstruction logs and no completed FULL ROOT.
+The other three FULL references had not started. No validator was
+running after boot. This is consistent with interrupted submit-side
+validation. The logs do not establish the termination cause. There was
+no observed Stage A worker or output-transfer failure.
+
+The four Stage A experimental run directories and publication receipts
+were absent on the archive. The earlier 05002 and 05050 pilot
+publication receipts were readable and the archived ROOT sizes matched
+them. The current Stage A files are local candidates.
+
+All 16 held jobs belong to official v3.1 based on their ClassAd
+arguments and transfer lists. They show exit 1 and hold code/subcode
+12/2 for missing worker `publication.json`. Clusters 8873–8876 are
+official v3.1 runs 05332, 05337, 05338 and 05339, respectively. Their
+history records explicit user removal via condor_rm. Clusters
+8913–8916 are separate completed v3.1 jobs for 05376–05379. The
+available evidence does not establish a reboot cause for the v3.1 holds.
+
+Keep the next cohort closed. Preserve the partial 05003 reference
+directory and all returned spools. With authorization for validation,
+resume serial independent FULL construction from 05003, reusing staged
+RAW only after matching the pinned checksum. Complete exact projection
+and direct RAW checks for each run, then obtain verified experimental
+archive readback and receipts before advancing. No Condor job changes,
+official v3.1 changes or archive writes were made during this check.
