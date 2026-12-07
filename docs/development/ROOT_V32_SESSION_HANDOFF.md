@@ -1139,3 +1139,33 @@ verifies the ROOT and installs the receipt last. The wrapper then checks
 both objects via GFAL readback. Stop on conflict and reconcile the
 journal and remote pair before continuing. No jobs were submitted and
 no canonical objects were written during preparation.
+
+### Authorized 16-run Stage A admission
+
+A fresh preflight passed all 16 bundles and distinct node checks. The
+first admission stopped on Condor input spooling for 05004. Queue
+reconciliation verified the original attempt and assigned node.
+`reconcile-8959.py` resumed monitoring cluster 8959.0. It pauses on
+the active admission's confirmed input-spool hold before the first
+worker start, and continues only after the same job reports successful
+RAW staging. All other held or ambiguous states halt admission.
+No run was resubmitted.
+
+| Run | Cluster | Run | Cluster |
+| --- | --- | --- | --- |
+| 05004 | 8959.0 | 05012 | 8969.0 |
+| 05005 | 8960.0 | 05013 | 8970.0 |
+| 05006 | 8961.0 | 05014 | 8972.0 |
+| 05007 | 8962.0 | 05015 | 8973.0 |
+| 05008 | 8963.0 | 05016 | 8975.0 |
+| 05009 | 8964.0 | 05017 | 8976.0 |
+| 05010 | 8966.0 | 05018 | 8977.0 |
+| 05011 | 8967.0 | 05019 | 8978.0 |
+
+The runtime directory remains `stage-a-compact16-8a3273b/`.
+`stage-a-reconciled.log` records admission and transfer verification.
+Per-run ClassAd telemetry records resource use, stages and terminal
+status. The serial post-processing pass records phase timing in
+`postprocess-timing.tsv` and verifies experimental ROOT and receipt
+readback. Only this cohort was admitted. Canonical and v3.1 writes
+remain outside this action.
