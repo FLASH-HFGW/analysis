@@ -864,3 +864,22 @@ against the pinned official v3.1 file. Compare the projected RAW
 audit count, candidate ADC count and worker audit count before
 acceptance. Keep the candidate and evidence in the pilot directory
 until all checks pass. No canonical write or Stage A action was taken.
+
+Both spools returned with exit 0. Retrieved RAW Adler-32 values,
+ROOT size and SHA-256, EOR digests, and all 67 native v3.1 datasets
+matched. Worker MIDAS audit coverage equaled candidate ADC length
+for both runs. These are execution checks pending the independent
+COMPACT projection and direct RAW comparison.
+
+| Run | Worker-audited ADC samples | Peak sampled process RSS | Peak sampled scratch |
+| --- | ---: | ---: | ---: |
+| 05002 | 19,440,067 | 1,409,188 KiB | 18,173,562,880 bytes |
+| 05050 | 21,288,925 | 1,400,400 KiB | 18,112,958,464 bytes |
+
+Both cgroup reports showed zero OOM events. Run 05050 independent
+RAW staged via GFAL. Run 05002 independent fetch returned HTTP 401
+in the submit shell after pilot completion. The failed attempt is
+preserved, and the independent reference builder recovered from
+the mounted RAW replica with the same pinned Adler-32 check.
+Both FULL builds use the independent 88bb48e source. The candidate
+ROOTs remain in their pilot spools pending exact gates.
