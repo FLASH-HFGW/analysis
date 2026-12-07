@@ -804,3 +804,43 @@ missing references and admission checks before a bounded Stage A
 cohort, then ramp by cohort after receipt and reader verification.
 Retain v3.1 and its release pointers for rollback through cutover.
 No jobs or canonical writes were performed during preparation.
+
+### Separate-worker COMPACT pilot
+
+GO for the two prepared descriptors, pending authorization to queue.
+They are in `run3-reprocessing-planning/compact-separate-workers-2377d4c/`
+under the v3.2 runtime. Both dry runs passed with 1 CPU, 4,608 MiB,
+32 GiB disk and a 4,096 MiB total output limit. Run 05002 is pinned
+to offload-753 and 05050 to offload-1206. Both nodes advertised a
+fitting parent slot at preparation. This supersedes the shared-node
+qualification and serialization requirement. No matching jobs were
+found in queue or history, and no jobs were queued during preparation.
+
+After authorization, verify each bundle with `sha256sum -c SHA256SUMS`
+from its run directory. Reconcile the exact attempt against the queue
+and history under the campaign lock, record intent in a dedicated
+pilot journal, and run `condor_submit -spool -terse job.sub` once per
+directory. Record each cluster before proceeding. Reconcile any
+ambiguous response before retrying. Retrieve terminal spools with
+`condor_transfer_data CLUSTER` and confirm distinct execution hosts.
+
+RAW Adler-32 values are 72d5dc87 for 05002 and 01092927 for 05050.
+The official native v3.1 ROOTs were read back with GFAL checksum
+verification, identified by run, and pinned in `V31-SHA256SUMS`.
+The worker uses the pinned BOR and size checks, verifies staged RAW,
+checks EOR, audits retained ADC against MIDAS and records ROOT SHA-256.
+Require successful exit, matching RAW and ROOT receipts, and complete
+waveform audit coverage for each output.
+
+NO-GO for declaring exact regression or archiving the candidates
+until independent per-run v3.2 FULL references are preserved and
+SHA-256 pinned. No such references were found in the checked local
+reference area or the experimental run directories. Verify all 67
+native datasets against official v3.1. Derive COMPACT intervals,
+snippet mappings and retained ADC from each independent FULL
+reference, then verify every ordered science column and retained ADC.
+The projection helpers in `examples/study_iq_v32_storage.py` are
+available, but its CLI is scoped to Run 05001. Qualify the per-run
+projection before accepting these candidates. Keep verified outputs
+and receipts in experimental storage. Canonical publication and
+Stage A remain closed.
