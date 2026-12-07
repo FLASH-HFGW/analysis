@@ -883,3 +883,26 @@ preserved, and the independent reference builder recovered from
 the mounted RAW replica with the same pinned Adler-32 check.
 Both FULL builds use the independent 88bb48e source. The candidate
 ROOTs remain in their pilot spools pending exact gates.
+
+**GO for both COMPACT pilot results.** Both independently built FULL
+references and their projected COMPACT baselines are preserved under
+the per-run `full-reference/` directories. Both exact comparisons
+matched 67 native datasets and 84 ordered extension branches. Each
+direct MIDAS waveform audit matched the worker count above. The
+pinned FULL SHA-256 values are:
+
+- 05002 `3f8a395f38383b44a5e22b285a56a58d8b2de7d6f7f3ffcf2cb2641714a1c13f`
+- 05050 `246f3abdae218b6b0a9bfd575e8eed777db7c8378c2b4f27704e4231f4c80f52`
+
+The existing experimental publisher archived both candidate ROOTs and
+verified ROOT size, SHA-256 and receipt readback through the archive
+mount. Destinations under the experimental campaign prefix:
+
+- `run05002/d68aa76830134641a19c7000e5abeb9d/`
+- `run05050/893594752fc548c7a185d93e4ff72c6d/`
+
+Exact evidence is in each planning run directory's
+`exact-regression.json`. Both RAW inputs matched the pinned Adler-32;
+the mount fallback was used only for the independent 05002 reference.
+No remaining pilot validation blockers. Canonical publication and
+Stage A remained closed.
