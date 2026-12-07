@@ -906,3 +906,64 @@ Exact evidence is in each planning run directory's
 the mount fallback was used only for the independent 05002 reference.
 No remaining pilot validation blockers. Canonical publication and
 Stage A remained closed.
+
+## Stage A COMPACT restart prepared on 7 December 2026
+
+**GO for this four-run cohort after explicit submission authorization
+and a fresh preflight.** Full Run 3 admission and canonical publication
+remain disabled. The cohort spans the pilot configuration and excludes
+all prior campaign attempts. Work is staged under
+`run3-reprocessing-planning/stage-a-compact-90e7ca7/` in the v3.2 runtime.
+
+| Run | Pinned node | Mounted RAW Adler-32 |
+| --- | --- | --- |
+| 05003 | offload-753 | `d4e749a0` |
+| 05052 | offload-1206 | `06026dbe` |
+| 05155 | offload-1781 | `5c556562` |
+| 05204 | offload-2191 | `6c2ff4f8` |
+
+Both inventories agree on eligibility, event counts and Rucio status.
+Mounted RAW sizes and BOR digests matched the campaign inventory. The
+four pinned official v3.1 files matched run identity and RAW byte size
+and contained 67 native datasets each. The submit shell returned HTTP
+401 on the DAVS probe. RAW checksums were independently computed on the
+mounted replica. Use the validated worker-delivered GFAL/t1 path for
+stage-in and compare each worker's checksum to the pinned value.
+The independent FULL builder can use the mounted RAW fallback with
+`PILOT_RAW_SOURCE` and the same Adler-32 check.
+
+Four dry-run ClassAds and bundle manifests passed. Each job is COMPACT,
+pins a distinct resource-fit node, and requests one CPU, 4,608 MiB
+memory, 32 GiB disk and a 4,096 MiB total output-transfer cap. The
+worker scratch setting is 15 GiB, as in the paired pilot. Keep at most
+four jobs admitted and one pending RAW stage-in. The selected runs
+had no matching queue/history ads, runtime attempts, or experimental
+or canonical archive entries. The old Stage A lease-expired attempts
+remain preserved, and pilot clusters 8776 and 8777 were terminal.
+
+After authorization, use a single operator and hold the existing
+`run05000-05205/.campaign.lock` across each preflight and admission.
+Recheck manifests, mount and destination occupancy, pinned-node
+capacity, controller inactivity, and queue and history by run and
+exact attempt. Treat query failures, prior intent or existing artifacts
+as reconciliation gates. Persist exclusive submission intent before
+`condor_submit -spool -terse job.sub`, then record the cluster and
+verify the live ClassAd. Admit the next job only after the previous
+job reports `FlashV32Staged = true`. Stop on a held job, unexpected
+restart, failed transfer or ambiguous submission. Preserve diagnostics
+and reconcile the exact attempt via queue, history, event log and
+spool before any retry. A reconnecting or uncertain job retains its
+place. The prepared descriptors have no submission intents.
+
+Retrieve successful terminal spools by cluster and verify distinct
+execution hosts, exit status, limits and telemetry. Use the adapted
+`build-full.sh` and `validate-compact.sh` from the staged directory.
+Build independent FULL references serially. Require the exact COMPACT
+projection, 67 native datasets, 84 extension branches, matching
+direct RAW and worker waveform audit counts, EOR and identity checks,
+and verified ROOT SHA-256. Use the existing experimental publisher
+only after these gates, under the publication lock, and verify
+archive readback and receipts. Preserve partial outputs on any
+failure. Advance the next cohort only after all four receipts have
+been verified and archive and pool capacity have been reviewed.
+No Stage A job was submitted.
