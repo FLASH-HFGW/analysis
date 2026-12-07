@@ -721,3 +721,26 @@ unchanged reference through storage operations. Then run one
 from the prepared directory. No live replacement was submitted.
 Exclusive canonical write grants remain a separate administrative
 confirmation.
+
+### Run 05001 independent FULL reference staged
+
+The preserved 88bb48e reference and a GFAL readback of its temporary
+DAVS copy both matched SHA-256
+`5f1ce2ad99bbb7d23fd87eb6670d8a36c9e25a0ce9d38ef643ae2dbeef0c9b8b`.
+The original experimental run listing contained only the candidate
+attempt. The independent copy is at
+`davs://xfer-archive.cr.cnaf.infn.it:8443/flash/analysis/users/mazzitel/experimental/root-v32/run05000-05205/.gfal-qualification/run05001-full-reference-88bb48e-5f1ce2ad.root`.
+The prepared validation-only diagnostic was submitted as 8775.0
+with that URL.
+
+GO for independent reference access and the exact FULL regression.
+Worker 8775.0 retrieved the pinned reference using `t1` and passed
+the validation-only gate. Exact comparison matched 67 native datasets,
+84 extension branches, five extension metadata records, and
+170,205,155 ordered ADC entries. The separate v3.1 native comparison
+also matched 67 datasets. The canonical directory was readable and
+both Run 05001 canonical targets were absent. Retrieved evidence is
+in `run3-reprocessing-planning/validate-05001-full-gfal/stdout`.
+
+Canonical publication and Stage A stayed closed. Storage operations'
+confirmation of exclusive canonical write grants remains separate.
