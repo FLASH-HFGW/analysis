@@ -1053,3 +1053,21 @@ and records the per-run outcomes in Git.
 
 The next cohort remains NO-GO pending independent validation and four
 verified experimental archive receipts.
+
+### Stage A post-processing resumed from f0fbcf4
+
+Existing COMPACT candidates were reused. The interrupted 05003 build
+and log are preserved under `5003/full-reference.pre-reboot-f0fbcf4*`.
+Independent FULL references were built serially using pinned source
+`88bb48e`. No Condor submissions or canonical writes were performed.
+
+| Run | FULL SHA-256 | Exact validation | Experimental archive |
+| --- | --- | --- | --- |
+| 05003 | `c26fab5b0fe2960017b9d8e2c58a3f206ef8a88d01fb8844c6af836cefab1283` | 84 branches, 67 native datasets, 19,538,228 RAW samples | Verified SHA-256 and receipt at `run05003/af8617fa6c084201a04f963e20883690/` |
+| 05052 | `3466355d95898c06a977f604cbe0fef5e703eb1ab69eeeacdaadd60348685536` | 84 branches, 67 native datasets, 20,757,742 RAW samples | Verified SHA-256 and receipt at `run05052/24e666c34d274365b32753b33a83aec5/` |
+| 05155 | `43dd01c39cebed859dd4994e03fb101eae7dee58682c4619bf8e5ffad501bcfa` | 84 branches, 67 native datasets, 19,801,901 RAW samples | Verified SHA-256 and receipt at `run05155/cc680cb2ad284707a418cda7d61bc361/` |
+| 05204 | `18874f9603038c5346520057a4aa8de2d56c4fa1451940cb2fed970e470bc557` | 84 branches, 67 native datasets, 21,479,176 RAW samples | Verified SHA-256 and receipt at `run05204/8d1c24481bbc41a6a3a57d7830ccc564/` |
+
+**GO on the Stage A post-processing gate.** All four experimental
+ROOTs passed archive SHA-256 and receipt readback. The next cohort
+still requires a fresh capacity preflight and admission authorization.
