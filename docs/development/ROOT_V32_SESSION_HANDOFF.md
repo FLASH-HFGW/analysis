@@ -967,3 +967,26 @@ archive readback and receipts. Preserve partial outputs on any
 failure. Advance the next cohort only after all four receipts have
 been verified and archive and pool capacity have been reviewed.
 No Stage A job was submitted.
+
+### Authorized Stage A execution on 7 December 2026
+
+Fresh eligibility and duplicate checks passed, and all four jobs were
+submitted with the prepared descriptors. The first monitor paused on
+8778.0's transient Condor input-spooling hold. Queue reconciliation
+confirmed hold code 16 and normal transition to the assigned host.
+Monitoring resumed on the same cluster without a second submission.
+
+| Run | Cluster | Execute node |
+| --- | --- | --- |
+| 05003 | 8778.0 | offload-753 |
+| 05052 | 8779.0 | offload-1206 |
+| 05155 | 8780.0 | offload-1781 |
+| 05204 | 8781.0 | offload-2191 |
+
+The controller waited for the preceding worker's GFAL stage-in
+checkpoint before each admission. Per-run intents, submit results
+and ClassAd samples are in the prepared directory. Monitor
+`stage-a-reconciled.log` for terminal retrieval and
+`stage-a-validation.log` for serial independent FULL construction,
+exact checks and experimental acceptance. The cohort has no retry
+authorization. The next cohort is NO-GO while these checks are pending.
