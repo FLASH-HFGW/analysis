@@ -744,3 +744,63 @@ in `run3-reprocessing-planning/validate-05001-full-gfal/stdout`.
 
 Canonical publication and Stage A stayed closed. Storage operations'
 confirmation of exclusive canonical write grants remains separate.
+
+### First canonical FULL promotion decision
+
+Conditional GO for a single Run 05001 promotion under a coordinated
+writer window. Formal ACL attestation may be deferred for this one
+run if storage operations can confirm operational control of both
+Run 05001 paths for the full promotion window. Until that control and
+a host-local authenticated publisher session are available, promotion
+is NO-GO. This exception does not qualify unattended publishing.
+
+Probe 8768 rejected occupied rename on the experimental path. Canonical
+probe 8772 exercised vacant rename, readback and receipt visibility.
+The per-run lock and journal coordinate callers using the same state
+directory. Another writer can bypass that lock, race the existence
+check, or alter the ROOT or receipt between or after their separate
+installs. Even an atomic no-replace rename would only address the
+occupied-target race. The canonical listing was empty at preparation
+and the persistent journal directory had no Run 05001 intent.
+
+After the writer window and publication are explicitly authorized,
+run this from the designated publisher host in a session with valid
+`_CONDOR_CREDS/t1.use`. Keep the same host, state directory and
+resolved reference path for retries. The shell's successful DAVS
+read does not supply the credential file the publisher requires.
+
+```bash
+(
+  set -e
+  cd /tmp/flash-root-v32
+  test -n "${_CONDOR_CREDS:-}"
+  test -r "$_CONDOR_CREDS/t1.use"
+  runtime=/home/mazzitel/HFGW/analysis-runtime/root-v32
+  planning="$runtime/run3-reprocessing-planning"
+  PYTHONPATH="/tmp/flash-v32-results/deps:$PWD/examples:$PWD/autoreco" \
+    python3 campaign/root_v32/promote_canonical.py \
+    "$runtime/run05000-05205/5001/3343f08cfce445e380ec2e415f192f13" \
+    --waveform-policy FULL \
+    --reference /home/mazzitel/HFGW/analysis-work/root-v32-05001-reference-88bb48e/results/result.root \
+    --reference-sha256 5f1ce2ad99bbb7d23fd87eb6670d8a36c9e25a0ce9d38ef643ae2dbeef0c9b8b \
+    --endpoint-report "$planning/gfal-probe-8768.json"
+)
+```
+
+The command reruns validation before installing the ROOT and then the
+receipt under `analysis/autoreco/Run3/v3.2/`. Read back both through
+GFAL and verify the receipt references the candidate SHA-256 and
+the pinned independent reference. Stop on conflict and reconcile the
+journal and remote pair before retrying.
+
+In parallel, preserve independent FULL references for 05002 and 05050.
+After submit approval, qualify the prepared offload-753 two-slot
+diagnostic, then run the prepared COMPACT pair with serialized RAW
+stage-in and exact retained-waveform and science checks. Use those
+results to decide where COMPACT qualifies. Reuse the v3.1 Condor,
+GFAL/t1, RAW discovery and reference infrastructure with a separate
+v3.2 ledger and receipt-aware readers. Reconcile inventory identities,
+missing references and admission checks before a bounded Stage A
+cohort, then ramp by cohort after receipt and reader verification.
+Retain v3.1 and its release pointers for rollback through cutover.
+No jobs or canonical writes were performed during preparation.
