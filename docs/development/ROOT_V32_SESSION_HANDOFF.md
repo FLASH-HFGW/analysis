@@ -844,3 +844,23 @@ available, but its CLI is scoped to Run 05001. Qualify the per-run
 projection before accepting these candidates. Keep verified outputs
 and receipts in experimental storage. Canonical publication and
 Stage A remain closed.
+
+### Separate-worker COMPACT pilot execution
+
+The authorized spooled submissions are 8776.0 (05002, offload-753)
+and 8777.0 (05050, offload-1206). Both started on different machines,
+received 4,736 MiB and 32 GiB slot disk, and passed the RAW stage-in
+checkpoint. Submission intent, cluster IDs and queue telemetry are
+under `compact-separate-workers-2377d4c/` in the planning directory.
+
+The same directory contains the pinned 88bb48e reconstruction source
+and the post-run tools `build-full.sh`, `validate-compact.sh` and
+`finish-pilot.sh`. The latter waits for both output spools, captures
+the worker resource audit, then builds one independent FULL reference
+at a time from separately fetched RAW and projects its retained
+waveform into the COMPACT policy. The candidate then undergoes exact
+ordered comparison against that projection and native comparison
+against the pinned official v3.1 file. Compare the projected RAW
+audit count, candidate ADC count and worker audit count before
+acceptance. Keep the candidate and evidence in the pilot directory
+until all checks pass. No canonical write or Stage A action was taken.
