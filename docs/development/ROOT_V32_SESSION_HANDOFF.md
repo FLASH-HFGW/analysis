@@ -1039,3 +1039,17 @@ RAW only after matching the pinned checksum. Complete exact projection
 and direct RAW checks for each run, then obtain verified experimental
 archive readback and receipts before advancing. No Condor job changes,
 official v3.1 changes or archive writes were made during this check.
+
+### Stage A post-processing restart
+
+The authorized serial post-processing resumed from `f0fbcf4`. The
+partial 05003 FULL directory and log were preserved under
+`5003/full-reference.pre-reboot-f0fbcf4*`. The pinned `88bb48e`
+reference builder started a fresh 05003 FULL build. All four existing
+COMPACT candidates passed the EOR identity, stop time and digest check.
+Progress is recorded in `stage-a-postprocess-f0fbcf4.log` in the
+planning directory. The completion handoff follows the validation lock
+and records the per-run outcomes in Git.
+
+The next cohort remains NO-GO pending independent validation and four
+verified experimental archive receipts.
