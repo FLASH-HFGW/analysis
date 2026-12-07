@@ -1071,3 +1071,71 @@ Independent FULL references were built serially using pinned source
 **GO on the Stage A post-processing gate.** All four experimental
 ROOTs passed archive SHA-256 and receipt readback. The next cohort
 still requires a fresh capacity preflight and admission authorization.
+
+## Stage A 16-run cohort and canonical promotion prepared from 8a3273b
+
+**Stage A GO for preparation. Submission awaits explicit authorization
+and the controller's fresh preflight.** The 16 bundles under
+`run3-reprocessing-planning/stage-a-compact16-8a3273b/` cover
+05004–05019. These are the first eligible unused runs in inventory order
+with the preceding cohort's configuration. Both inventories agree on
+eligibility, event counts, run times and Rucio status. The bundle records
+pin distinct nodes, RAW size, BOR digest and mounted Adler-32, and all 16
+local official v3.1 references have pinned SHA-256, matching run and RAW
+size, and 67 native datasets. `cohort.json` records the run-to-node
+mapping. All 16 Condor dry-runs and the read-only `preflight.log` passed,
+including queue/history duplicate, archive occupancy and unclaimed
+resource-fit checks. There are no submission intents.
+
+The profile is COMPACT with one CPU, 4,608 MiB memory, 32 GiB slot disk,
+15 GiB worker scratch and a 4,096 MiB total output-transfer cap. The
+controller allows up to 16 jobs on the 16 mapped nodes. It waits for the
+preceding job's GFAL stage-in checkpoint before each admission, so actual
+overlap depends on staging and reconstruction times. It keeps the
+campaign lock, records exclusive intent before submission and checks
+identity, resources, node, exit and restart state. It halts on a hold,
+failed transfer or ambiguous acknowledgement. Preserve existing
+evidence and reconcile queue, history, event log and spool before any
+restart or retry. A transient input-spool hold still requires
+reconciliation of the same cluster.
+
+From the cohort directory, `python3 execute-authorized.py` performs
+preflight only. After submission authorization, run
+`python3 -u execute-authorized.py --submit >> stage-a-reconciled.log 2>&1`
+as the single operator. Once retrieval is verified, use
+`bash finish-authorized.sh >> stage-a-validation.log 2>&1`. Its serial
+independent FULL builds reuse the pinned reference code. The scientific
+gate requires all 67 native datasets, all 84 ordered extension branches,
+direct RAW waveform audit matching the worker count, EOR identity, ROOT
+SHA-256 and verified experimental receipt readback. Finish these gates
+before advancing beyond the cohort.
+
+**Canonical writes NO-GO.** Seven already validated experimental
+products are prepared under
+`run3-reprocessing-planning/canonical-promotion-8a3273b/`. Run 05001 is
+FULL and runs 05002, 05003, 05050, 05052, 05155 and 05204 are COMPACT.
+`manifest.json` pins the attempts, policies, same-policy independent
+references and output digests. The existing publisher's scientific and
+receipt gate passed for all seven through mounted reads. The mounted
+canonical destinations were vacant. The shell's canonical GFAL listing
+returned HTTP 401 and the shell lacks the worker `t1.use` file.
+
+The minimum remaining operational condition is a single-writer window
+confirmed by storage operations for both the ROOT and receipt target
+paths, with the designated publisher running in a valid `t1` context
+on the writer host. The existing endpoint qualification and journal are
+sufficient for this coordinated workflow. A window for one run authorizes
+only that run. Use the same writer state and reference paths across
+retries. No new reconstruction, endpoint probes or broad infrastructure
+investigation are needed.
+
+In that context, set `PYTHONPATH` to the prepared `reference-deps` plus
+the branch's `campaign/root_v32`, `examples` and `autoreco` directories.
+Run `python3 run-publisher.py RUN` from the promotion directory for
+GFAL validation and live target-absence checks. After explicit write
+authorization, pass `--publish` one run at a time. The wrapper invokes
+the existing publisher, which journals intent under its existing lock,
+verifies the ROOT and installs the receipt last. The wrapper then checks
+both objects via GFAL readback. Stop on conflict and reconcile the
+journal and remote pair before continuing. No jobs were submitted and
+no canonical objects were written during preparation.
