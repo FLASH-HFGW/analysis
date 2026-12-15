@@ -81,14 +81,20 @@ An absolute repository path may be passed. The preflight reports versions and
 import locations and fails on unavailable or mismatched required packages; it
 does not install anything.
 
-Audit result: development provides NumPy 2.0.2, matplotlib 3.9.4, uproot 5.6.9
-and gspread 6.2.1; production provides NumPy 2.0.2, matplotlib 3.9.4 and
-uproot 5.6.9 but not gspread. Neither provides required iminuit 2.33.0 or
-presentation-only python-pptx. CVMFS readiness is therefore **not established**
-and the preflight intentionally fails for fitting/presentation. The historical
-environment used Python 3.9.25, NumPy 2.0.2 and iminuit 2.33.0, with temporary
-`/tmp/vna-phase-c-fit`, `/tmp/flash-vna-presentation-deps` and
+The development repository now provides NumPy 2.0.2, iminuit 2.33.0, matplotlib
+3.9.4, uproot 5.6.9, Pillow 11.3.0, python-pptx 1.0.2, lxml 6.2.1,
+XlsxWriter 3.3.6, typing-extensions 4.16.0 and gspread 6.2.1. The full
+preflight passes from this repository. Production CVMFS was not accessed during
+this verification. The complete verified dependency manifest is
+[reporting/vna_dependencies.json](../reporting/vna_dependencies.json).
+
+The historical environment used Python 3.9.25, NumPy 2.0.2 and iminuit 2.33.0,
+with temporary `/tmp/vna-phase-c-fit`, `/tmp/flash-vna-presentation-deps` and
 `/tmp/vna-phase-b-uproot`; these remain provenance only and are not fallbacks.
+The current lxml and XlsxWriter versions are newly verified publication
+versions, not claims about the historical numerical environment. Functional
+preflight modes are not yet implemented; the existing full preflight covers the
+union of core, logbook and presentation dependencies.
 
 ## External products and reproducibility
 

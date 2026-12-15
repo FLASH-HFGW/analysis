@@ -331,10 +331,18 @@ configurable CVMFS setup and dependency preflight were added in
 environment selects exactly one CVMFS repository and disables user-site and
 temporary dependency fallbacks.
 
-The audit found Python 3.9.25, NumPy 2.0.2, matplotlib 3.9.4 and uproot 5.6.9
-in both CVMFS repositories; development also has gspread 6.2.1. Neither has
-iminuit 2.33.0 or python-pptx, so CVMFS readiness is not established and no
-numerical equivalence is claimed. The historical `/tmp` paths remain provenance
-only. Scientific context is unchanged: 185 TWPA triplets, three FET references,
-147 adaptive fits (92 validated, 55 questionable), and unresolved operational
-applicability, routing, identifiability and absolute RF-to-ADC calibration.
+Post-publication verification on the CNAF host confirmed the development CVMFS
+environment. Python 3.9.25, NumPy 2.0.2, iminuit 2.33.0, matplotlib 3.9.4,
+uproot 5.6.9, Pillow 11.3.0, python-pptx 1.0.2, lxml 6.2.1, XlsxWriter 3.3.6,
+typing-extensions 4.16.0 and gspread 6.2.1 all imported from the development
+repository. The existing full preflight passed. `iminuit` and `lxml` CPython
+3.9 x86-64 ELF extensions had no unresolved shared libraries. No temporary,
+user-local or production-CVMFS dependency path was used. This establishes CVMFS
+readiness for a targeted numerical-equivalence test, but does not itself claim
+numerical equivalence. Functional preflight modes are not yet implemented.
+
+The verified dependency manifest is `reporting/vna_dependencies.json`. The
+historical `/tmp` paths remain provenance only. Scientific context is unchanged:
+185 TWPA triplets, three FET references, 147 adaptive fits (92 validated, 55
+questionable), and unresolved operational applicability, routing,
+identifiability and absolute RF-to-ADC calibration.

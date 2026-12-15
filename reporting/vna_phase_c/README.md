@@ -22,10 +22,9 @@ The interfaces below are taken from the implementations.
 Use `source reporting/vna_environment.sh development` (or `production`) from
 the repository root. It selects one CVMFS repository, exports Python 3.9
 site-packages and MIDAS Python, disables user-site packages, and runs the
-version/import-path preflight. The verified historical environment was Python
-3.9.25, NumPy 2.0.2 and iminuit 2.33.0; current CVMFS lacks iminuit, so the
-preflight correctly fails and no `/tmp` fallback is permitted. matplotlib 3.9.4
-and uproot 5.6.9 are available in both repositories. The reference tree must
+version/import-path preflight. The verified development environment now has
+Python 3.9.25, NumPy 2.0.2 and iminuit 2.33.0; matplotlib 3.9.4 and uproot
+5.6.9 are also available there. No `/tmp` fallback is permitted. The reference tree must
 also be supplied through the `REFERENCE` argument; its source hashes are
 checked by `Fitter`.
 
