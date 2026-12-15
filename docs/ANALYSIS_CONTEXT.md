@@ -1,6 +1,6 @@
 # FLASH ROOT v3.2 — Operational Checkpoint
 
-**Last updated:** 2026-12-15 (Europe/Rome)  
+**Last updated:** 2026-12-15 (Europe/Rome)
 **Status:** adaptive-causal-v1 pilot jobs failed in native reconstruction; no adaptive production ROOT has been validated or published.
 
 ## Authority and scope
@@ -79,6 +79,7 @@
 - Adaptive source bundle: `.stage2-submit-20261215/source.tar.gz`; SHA-256 `20588818c0e771005cb52f08342582cafaeece3e9f503756f252ae06c988f00f`.
 - Dependency bundle SHA-256: `a52f9d15b29cbcb0614ddda47c6f6757140c7cfa7d1d1ecfda7aed5256d8fc3a`.
 - Git commit identity and source-bundle digests are distinct provenance fields; neither digest is a Git commit.
+- Callback correction commit: a1ef06f (full commit is recorded by Git) is pushed to origin/experimental/root-v32. The pre-fix .stage2-submit-20261215/source.tar.gz must not be reused.
 
 ## Open issues and immediate next actions
 
@@ -97,7 +98,7 @@
 
 ## Immediate next actions
 
-- Review and commit the coherent Revision 3 implementation, then rebuild the worker bundle from that clean commit.
+- Rebuild the worker bundle with campaign/root_v32/build_source_bundle.py from clean commit a1ef06f; record its new digest and use that commit/digest pair in future manifests.
 - Manually inspect the rebuilt bundle and manifests before any future pilot submission; no submission is authorized by this checkpoint.
 - Preserve the two failed-job diagnostics and do not modify existing ROOT products.
 
