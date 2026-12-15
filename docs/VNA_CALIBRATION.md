@@ -1,0 +1,102 @@
+# FLASH/QUAX VNA calibration
+
+This is the scientific and operational entry point. It documents frozen
+evidence and versioned software; it does not certify a calibration for arbitrary
+runs.
+
+## Scope and history
+
+The project characterizes TM010, TM011 and TM012 cavity modes from VNA traces,
+provides reproducible fit parameters, and tests association with FLASH
+acquisition configurations. Phase A recovered the historical inventory and 38
+TWPA fit triplets. Phase B added frozen/read-only logbook, ROOT BOR/EOR and
+configuration evidence. Phase C added session identity, deterministic replay,
+adaptive fitting and incremental association evidence. The verified checkpoint
+is `/home/mazzitel/HFGW/analysis-work/vna-phase-c-refresh-20261204/`.
+
+The three Run 680 FET references are historical and separate from TWPA data.
+See the [historical presentation bundle](../reporting/vna_calibration_20261125/README.md),
+[Phase B](../reporting/vna_phase_b/README.md), [Phase C](../reporting/vna_phase_c/README.md),
+[change report](VNA_PHASE_C_CHANGE_REPORT.md), and [recovery context](CALIBRATION_CONTEXT.md).
+
+## Measurements, model and fit
+
+Each TWPA session has one `S12`, one `S21` and one `S22` text trace with 2,001
+finite, increasing `frequency, Re, Im` rows. The parser recognizes
+`S12cav_Mode[1-3]_...txt`, `S21cav_Mode[1-3]_...txt` and
+`S22cav_Mode[1-3]_...txt`; modes map to TM010/TM011/TM012. Sessions require
+the observed `S22,S21,S12` cycle and a common grid, or an exact-grid completion
+pointer. SHA-256 trace digests are retained.
+
+The reference magnitude functions fit S12/S21/S22 simultaneously with relative
+weights 5%, 2%, 2%, using MIGRAD then HESSE. Adaptive fitting smooths the
+geometric mean of normalized S12/S21 with a nine-point kernel, finds measured
+half-power crossings, tests ±1.5 and ±3 linewidth windows and beta2 starts 0.5
+and 1.5, and reports the wider-window result.
+
+Conventions are: `f0` resonance frequency; `Q0` intrinsic/unloaded model
+parameter; `Q_loaded` (QL) = `Q0/(1+beta1+beta2)`; and `beta1` and `beta2` the
+two coupling coordinates. The implemented VNA parameter list has no `tau`
+parameter: its eighth reflection/asymmetry coordinate is named `q22` (and is
+not a time constant). Adaptive fitting fixes beta1 to a mode-specific gauge (`0.001122`,
+`0.071` or `0.0566`). An exact scale symmetry makes Q0, couplings and related
+amplitudes gauge-dependent; f0 and Q_loaded remain invariant. Formal errors are
+conditional on model, weights and gauge.
+
+`validated` means the implemented minimum/covariance/bound/residual/window and
+seed checks passed. `questionable` means a fit exists with diagnostic flags; it
+is not an automatic rejection. The relative residual threshold is a model
+diagnostic, not an absolute calibration uncertainty.
+
+## Verified checkpoint results
+
+The archived 4 December products contain 185 TWPA triplets (38 historical, 100
+Phase C and 47 refresh increment), three FET references, 147 adaptive fits, of
+which 92 are validated and 55 questionable (54 TM010 and one TM011). The
+inventory contains 660 files with no missing prior entries or duplicate
+digests. The systematic TM010 residual anomaly remains unresolved. Deterministic
+replay matched scientific records exactly apart from human-readable optimizer
+times.
+
+Association is evidence classification, not automatic selection. It compares
+filename timing, subrun groups, BOR/EOR epochs, VNA array prefixes, sweep
+setpoints and configuration signatures. There are 186 decision rows: 38
+conditional, 22 ambiguous and 126 unassigned. No link is verified for general
+operational applicability. RF routing, mode-qualified selection and interior
+transitions remain unresolved. Intrinsic Q and couplings are not independently
+identifiable, and no absolute RF-to-ADC calibration is certified.
+
+## CVMFS environment
+
+Use Python 3.9 from exactly one selected CVMFS repository. Do not mix
+repositories or add temporary/user-local paths:
+
+```bash
+source reporting/vna_environment.sh development  # or: production
+```
+
+The script exports the selected `package/python3.9/site-packages` and
+`package/midas/python`, disables user-site packages, and runs the preflight.
+An absolute repository path may be passed. The preflight reports versions and
+import locations and fails on unavailable or mismatched required packages; it
+does not install anything.
+
+Audit result: development provides NumPy 2.0.2, matplotlib 3.9.4, uproot 5.6.9
+and gspread 6.2.1; production provides NumPy 2.0.2, matplotlib 3.9.4 and
+uproot 5.6.9 but not gspread. Neither provides required iminuit 2.33.0 or
+presentation-only python-pptx. CVMFS readiness is therefore **not established**
+and the preflight intentionally fails for fitting/presentation. The historical
+environment used Python 3.9.25, NumPy 2.0.2 and iminuit 2.33.0, with temporary
+`/tmp/vna-phase-c-fit`, `/tmp/flash-vna-presentation-deps` and
+`/tmp/vna-phase-b-uproot`; these remain provenance only and are not fallbacks.
+
+## External products and reproducibility
+
+Raw traces are in `/home/mazzitel/flash-data/data/LNF/calib`; Phase B/C archives
+and reports are under `/home/mazzitel/HFGW/analysis-work/`; ROOT endpoint inputs
+are under `/home/mazzitel/flash-data/analysis/autoreco/Run3`; and the hashed
+reference implementation is under `comparison/root-pilot`. Source hashes,
+trace/session digests, fit trials and ODB snapshot digests are in archived
+products. Use fresh output directories and immutable-record checks for future
+reproduction. No new fits, live captures or report regeneration belong to this
+checkpoint.

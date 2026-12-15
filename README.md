@@ -47,3 +47,10 @@ Istruzioni operative:
 - [FFT raccolte in contenitori](autoreco/README_fft_daily.md)
 - [Termometri interattivi](examples/README_thermometers.md)
 - [Termometri in batch](examples/README_thermometers_batch.md)
+
+## VNA calibration
+
+See [docs/VNA_CALIBRATION.md](docs/VNA_CALIBRATION.md) for the VNA scientific
+and operational entry point, [the historical presentation](reporting/vna_calibration_20261125/README.md),
+[Phase B software](reporting/vna_phase_b/README.md), [Phase C software](reporting/vna_phase_c/README.md),
+and the [Phase C change report](docs/VNA_PHASE_C_CHANGE_REPORT.md).

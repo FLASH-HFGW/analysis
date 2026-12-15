@@ -320,3 +320,21 @@ All fit settings, fitted values, residuals, uncertainties, flags and
 classification fields matched exactly. Only optimizer elapsed times
 differed in the human-readable diagnostics. The comparison and replay
 source hashes are recorded in `adaptive_replay_verification.json`.
+
+## Documentation and environment checkpoint — 15 December 2026
+
+The VNA documentation was consolidated on the synchronized `vna-calibration`
+branch. The root README links to `docs/VNA_CALIBRATION.md`, and the Phase B and
+Phase C directories now document every program and its actual interface. A
+configurable CVMFS setup and dependency preflight were added in
+`reporting/vna_environment.sh` and `reporting/vna_preflight.py`. The recommended
+environment selects exactly one CVMFS repository and disables user-site and
+temporary dependency fallbacks.
+
+The audit found Python 3.9.25, NumPy 2.0.2, matplotlib 3.9.4 and uproot 5.6.9
+in both CVMFS repositories; development also has gspread 6.2.1. Neither has
+iminuit 2.33.0 or python-pptx, so CVMFS readiness is not established and no
+numerical equivalence is claimed. The historical `/tmp` paths remain provenance
+only. Scientific context is unchanged: 185 TWPA triplets, three FET references,
+147 adaptive fits (92 validated, 55 questionable), and unresolved operational
+applicability, routing, identifiability and absolute RF-to-ADC calibration.
