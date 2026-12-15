@@ -23,6 +23,9 @@ from iq_midas_aux import Archive, CapturingReader
 from iq_noise_warm import chain_state, discover_predecessor, load_predecessor, record
 from iq_root import assert_equal_datasets, convert, load_root, validate_roundtrip
 from iq_v32_catalog import association, retained_intervals, threshold_association
+from iq_adaptive_stream import AdaptiveStreamer
+from root_v32_config import load as load_config, resolved as resolve_config, POLICY
+from root_v32_revision3 import Revision3Accumulator
 from reconstruct_iq_v32 import WAVEFORM_POLICIES, scan, segment_bounds, write_extension
 
 
@@ -99,6 +102,19 @@ class DeferredADC:
         self.path.rmdir()
 
 
+def _write_r3_provenance(burst, config_json, resolved_config, config_digest,
+                         run_number, first_expected_vna_run):
+    """Write Revision 3 provenance through a live Uproot directory handle."""
+    burst["config_input_json"] = config_json
+    burst["config_resolved_json"] = json.dumps(resolved_config, sort_keys=True, separators=(",", ":"))
+    burst["config_sha256"] = config_digest
+    burst["vna_diagnostics"] = json.dumps({
+        "policy": "diagnostic_only", "status": "not_applicable", "run": int(run_number),
+        "reason": ("Run precedes configured first expected VNA run"
+                    if int(run_number) < first_expected_vna_run
+                    else "not extracted in this pilot")}, sort_keys=True)
+
+
 def reference_state(reference):
     return (dict(reference["metadata"].attrs),
             {m: dict(reference["statistics/"+m].attrs) for m in MODES},
@@ -160,12 +176,12 @@ def certified_baseline(source, hdf, args, reference, models, profile, spool, inh
     return quality, catalog
 
 
-def baseline(source, path, args, callback, reference):
+def baseline(source, path, args, callback, reference, *, on_adc_config=None):
     options = Namespace(source=source, output=path, split_pairs=args.split_pairs,
-                        product="compact", bin_hz=100, max_psd=False, band=[],
-                        band_product="psd", compression=None, thresholds=[4., 5., 6.],
+                        product="compact", bin_hz=args.revision3_bin_hz, max_psd=False, band=[],
+                        band_product="psd", compression=None, thresholds=[3., 5., 7.],
                         max_events=args.max_events, software_commit=args.software_commit,
-                        archive_midas_aux=args.max_events is None, workers=1)
+                        archive_midas_aux=args.max_events is None, workers=1, revision3=True)
     with h5py.File(path, "w") as out:
         archive = Archive(out) if options.archive_midas_aux else None
         if archive is None:
@@ -175,14 +191,14 @@ def baseline(source, path, args, callback, reference):
             reader = CapturingReader(str(source), archive)
         with reader:
             odb = reader.get_bor_odb_dump().data
-            process(reader, odb, out, options, on_adc=callback)
+            process(reader, odb, out, options, on_adc=callback, on_adc_config=on_adc_config)
         meta = out["metadata"].attrs
         meta.update(source=str(source.resolve()), source_size_bytes=source.stat().st_size,
                     source_mtime_ns=source.stat().st_mtime_ns, software_commit=args.software_commit)
         quality = out["quality"].attrs
         count = len(out["timing/windows"])
         if not count or quality["aggregation_max_relative_error"] > 1e-6 or any(
-                len(out["spectra"][mode]["window_psd"]) != count
+                (not options.revision3 and len(out["spectra"][mode].get("window_psd", [])) != count)
                 or len(out["statistics"][mode]) != count
                 or not np.all(out["statistics"][mode]["parseval_relative_error"] < 1e-5)
                 for mode in MODES):
@@ -204,14 +220,87 @@ def baseline(source, path, args, callback, reference):
         return dict(quality)
 
 
-def validate_baseline(path, reference):
+R3_MODES = ("TM010", "TM011", "TM012")
+
+
+def _r3_removed(name):
+    return name.startswith("short_psd/") or (
+        name.startswith("spectra/") and name.endswith("/window_psd")
+    )
+
+
+def _r3_transformed(name):
+    return name in {
+        "spectra/window_bin_edges_hz", "spectra/window_bin_width_hz",
+        *(f"spectra/{mode}/mean_psd" for mode in R3_MODES),
+    }
+
+
+def _validate_r3_spectra(reference, current, bin_hz):
+    """Check the sole native spectral reduction authorized by Revision 3."""
+    old_edges = np.asarray(reference["spectra/window_bin_edges_hz"][:])
+    edges = np.asarray(current["spectra/window_bin_edges_hz"][:])
+    old_widths = np.asarray(reference["spectra/window_bin_width_hz"][:])
+    widths = np.asarray(current["spectra/window_bin_width_hz"][:])
+    input_bin_hz = float(reference["spectra"].attrs["frequency_spacing_hz"])
+    ratio = float(bin_hz) / input_bin_hz
+    factor = int(round(ratio))
+    fs = float(reference["metadata"].attrs["fs_hz"])
+    if (old_edges.ndim != edges.ndim or old_edges.size != old_widths.size + 1
+            or not np.isclose(ratio, factor) or factor < 1
+            or edges.size != (old_widths.size // factor) + 1):
+        raise ValueError("Revision 3 PSD edge coverage is incompatible with configured rebinning")
+    expected_edges = old_edges[::factor]
+    if expected_edges[-1] != old_edges[-1]:
+        expected_edges = np.r_[expected_edges, old_edges[-1]]
+    if expected_edges.size != edges.size or not np.array_equal(edges, expected_edges):
+        raise ValueError("Revision 3 PSD bin edges changed unexpectedly")
+    if not np.all(widths == bin_hz) or not np.all(old_widths == input_bin_hz):
+        raise ValueError("Revision 3 PSD bin widths are inconsistent with the configured grids")
+    if not np.isclose(edges[-1] - edges[0], fs):
+        raise ValueError("Revision 3 PSD does not cover the complete bilateral Nyquist band")
+    for mode in R3_MODES:
+        name = f"spectra/{mode}/mean_psd"
+        old = np.asarray(reference[name][:])
+        new = np.asarray(current[name][:])
+        if old.ndim != 1 or old.size % factor or new.shape != (old.size // factor,):
+            raise ValueError(f"Revision 3 mean PSD shape invalid for {mode}")
+        if new.dtype != np.dtype("<f4"):
+            raise ValueError(f"Revision 3 mean PSD dtype invalid for {mode}")
+        expected = old.reshape(-1, factor).mean(axis=1, dtype=np.float64)
+        np.testing.assert_allclose(new, expected, rtol=3e-6, atol=1e-12,
+                                   err_msg=f"Revision 3 mean PSD rebin differs for {mode}")
+        if not np.all(np.isfinite(new)) or np.any(new < 0):
+            raise ValueError(f"Revision 3 mean PSD values invalid for {mode}")
+        old_power = np.sum(old.astype(np.float64) * old_widths)
+        new_power = np.sum(new.astype(np.float64) * widths)
+        if not np.isclose(old_power, new_power, rtol=3e-6, atol=1e-18):
+            raise ValueError(f"Revision 3 PSD power is not conserved for {mode}")
+        if current[name].attrs.get("unit") != "V^2/Hz":
+            raise ValueError(f"Revision 3 PSD unit missing for {mode}")
+
+
+def _r3_inventory_contract(reference_names, current_names):
+    allowed = {p for p in reference_names if not _r3_removed(p)}
+    if set(current_names) != allowed:
+        raise ValueError(
+            "Revision 3 baseline dataset inventory changed: "
+            f"missing={sorted(allowed - set(current_names))} "
+            f"extra={sorted(set(current_names) - allowed)}"
+        )
+    return sorted(p for p in allowed if not _r3_transformed(p))
+
+
+def validate_baseline(path, reference, bin_hz):
     with uproot.open(path) as file:
         current = load_root(file)
         names = {p for p, obj in current.objects.items() if "dtype" in obj}
         if reference is not None:
-            if names != {p for p, obj in reference.objects.items() if "dtype" in obj}:
-                raise ValueError("baseline dataset inventory changed")
-            return assert_equal_datasets(reference, current, sorted(names))
+            reference_names = {p for p, obj in reference.objects.items() if "dtype" in obj}
+            unchanged = _r3_inventory_contract(reference_names, names)
+            count = assert_equal_datasets(reference, current, unchanged)
+            _validate_r3_spectra(reference, current, bin_hz)
+            return count + sum(1 for p in names if _r3_transformed(p))
         return len(names)
 
 
@@ -251,17 +340,15 @@ def main():
     parser.add_argument("--raw-url", default="")
     parser.add_argument("--waveform-policy", type=str.upper, choices=WAVEFORM_POLICIES, default="FULL")
     parser.add_argument("--deferred-codec", choices=("byte-plane", "word"), default="byte-plane")
-    parser.add_argument("--scratch-limit-gib", type=float, default=10.)
+    parser.add_argument("--scratch-limit-gib", type=float, default=None, help="override config processing.max_scratch_gib")
     parser.add_argument("--max-events", type=int)
     parser.add_argument("--software-commit", help="Commit of the immutable worker source bundle")
     parser.add_argument("--trigger", type=float, default=6.)
     parser.add_argument("--split-pairs", type=json.loads,
                         default={mode: [2*i, 2*i+1] for i, mode in enumerate(MODES)})
     args = parser.parse_args()
-    if (args.output.exists() or not np.isfinite(args.scratch_limit_gib)
-            or args.scratch_limit_gib <= 0 or not np.isfinite(args.trigger)
-            or args.trigger <= 0 or (args.max_events is not None and args.max_events < 1)):
-        parser.error("require a new output and positive finite scratch and trigger limits")
+    if args.output.exists() or not np.isfinite(args.trigger) or args.trigger <= 0 or (args.max_events is not None and args.max_events < 1):
+        parser.error("require a new output and positive finite trigger")
     if args.export_noise and (args.max_events or args.export_noise.exists()):
         parser.error("noise export requires a full acquisition and a new path")
     if args.certify_reference and args.reference is None:
@@ -272,12 +359,28 @@ def main():
         ["git", "-C", str(Path(__file__).resolve().parent), "rev-parse", "HEAD"], text=True).strip()
     identity = args.source.stat()
     wall, cpu = time.perf_counter(), time.process_time()
-    config = json.loads(args.config.read_text())
+    config, config_json, config_digest = load_config(args.config)
+    if args.scratch_limit_gib is None:
+        args.scratch_limit_gib = config["processing"]["max_scratch_gib"]
+    args.revision3_bin_hz = config["spectra"]["mean_bin_hz"]
+    if not np.isfinite(args.scratch_limit_gib) or args.scratch_limit_gib <= 0:
+        parser.error("config processing.max_scratch_gib or explicit scratch limit must be positive and finite")
+    args.revision3 = True
+    args.adaptive_streaming = bool(config["processing"].get("adaptive_streaming", False))
+    args.native_anomalies = bool(config["processing"].get("native_anomalies", True))
+    args.template_decay_multiples = config["matched_filter"]["template_decay_multiples"]
+    args.psd_floor_relative_to_median = config["matched_filter"]["psd_floor_relative_to_median"]
+    args.welch_nfft = config["matched_filter"]["welch_nfft"]
+    args.trigger = config["matched_filter"]["snr_threshold"]
+    args.dead_us = config["matched_filter"]["local_max_radius_s"] * 1e6
+    args.pre_us = config["event_snippets"]["pre_us"]
+    args.post_us = config["event_snippets"]["post_us"]
+    args.coincidence_us = config["coincidences"]["primary_window_us"]
     reference_file = uproot.open(args.reference) if args.reference else None
     try:
         reference = load_root(reference_file) if reference_file else None
         if reference is not None and (reference["metadata"].attrs["source_size_bytes"] != identity.st_size
-                                      or reference["metadata"].attrs["run_number"] != config["run"]):
+                                      or ("run" in config and reference["metadata"].attrs["run_number"] != config["run"])):
             raise ValueError("baseline reference identity mismatch")
         if reference is not None and not args.raw_url and "provenance" in reference.objects:
             args.raw_url = reference["provenance"].attrs["raw_url"]
@@ -288,15 +391,19 @@ def main():
             profile = dict.fromkeys(("threshold_s", "filter_s", "filter_cpu_s", "coincidence_s",
                                     "spool_write_s", "spool_fetch_s", "serialization_s",
                                     "snippet_write_s"), 0.)
-            models = config["modes"]
+            models = None
             adc = None
+            adaptive = AdaptiveStreamer(temp / "adaptive", config, args) if args.adaptive_streaming else None
+            adaptive_store = None
+            adaptive_catalog = None
             state, inherited, noise = None, {}, dict(status="newly estimated")
             measured = {}
             try:
                 with tempfile.TemporaryFile(dir=temp) as scratch:
-                    fs = config["fs_hz"]
+                    fs = config["spectra"]["sample_rate_hz"]
                     pre, post = round(args.pre_us*1e-6*fs), round(args.post_us*1e-6*fs)
-                    spool = CandidateSpool(scratch, pre, post, profile, int(args.scratch_limit_gib*2**30))
+                    spool = None if adaptive is not None else CandidateSpool(
+                        scratch, pre, post, profile, int(args.scratch_limit_gib*2**30))
                     phase = time.perf_counter()
                     if args.certify_reference:
                         _, _, inventory = reference_state(reference)
@@ -306,9 +413,16 @@ def main():
                         quality, catalog = certified_baseline(args.source, hdf, args, reference,
                                                               models, profile, spool, inherited, measured)
                     else:
-                        adc = DeferredADC(temp/"deferred.zst", int(args.scratch_limit_gib*2**30), args.deferred_codec)
-                        record_worker_phase("native-reconstruction")
-                        quality = baseline(args.source, hdf, args, adc.append, reference)
+                        if adaptive is not None:
+                            record_worker_phase("adaptive-streaming-reconstruction")
+                            quality = baseline(args.source, hdf, args, adaptive.consume, reference,
+                                               on_adc_config=adaptive.configure)
+                            threshold, matched, diagnostic, adaptive_store, adaptive_scale = adaptive.finish()
+                            adaptive_catalog = (threshold, matched, diagnostic, adaptive_scale)
+                        else:
+                            adc = DeferredADC(temp/"deferred.zst", int(args.scratch_limit_gib*2**30), args.deferred_codec)
+                            record_worker_phase("native-reconstruction")
+                            quality = baseline(args.source, hdf, args, adc.append, reference)
                     baseline_wall = time.perf_counter()-phase
                     hdf_bytes = hdf.stat().st_size
                     with h5py.File(hdf) as file:
@@ -319,14 +433,25 @@ def main():
                                   if "calibration" in file else None)
                         if not args.certify_reference:
                             state, inherited, noise = noise_state(file, models, args)
+                    if int(quality["valid_windows"]) <= 0 or int(quality["spectral_samples"]) % int(quality["valid_windows"]):
+                        raise ValueError("invalid PSD temporal coverage")
+                    samples_per_window = int(quality["spectral_samples"]) // int(quality["valid_windows"])
+                    args.revision3_psd_coverage = dict(
+                        complete_windows=int(quality["valid_windows"]),
+                        samples_used=int(quality["spectral_samples"]),
+                        samples_per_window=samples_per_window,
+                        input_bin_hz=float(meta["fs_hz"]) / samples_per_window)
                     lo = json.loads(meta["bor_lo_json"])
-                    if (meta["run_number"] != config["run"] or fs != meta["fs_hz"]
-                        or set(models) != set(MODES)
-                        or any(lo[k] != v for k, v in config["lo"].items())
-                        or any(8*models[m][1]*1e6 > args.post_us for m in MODES)
-                        or (coords and any(models[m][0] != coords["modes"][m]["center_digital_IQ_hz"]
-                                           for m in MODES))):
-                        raise ValueError("template configuration differs from acquisition")
+                    if coords is None or set(coords.get("modes", {})) != set(MODES):
+                        raise ValueError("run-specific RF/LO coordinates are required for Revision 3")
+                    models = {m: [coords["modes"][m]["center_digital_IQ_hz"],
+                                  config["matched_filter"]["decay_times_s"][m]] for m in MODES}
+                    if meta["run_number"] != int(config.get("run", meta["run_number"])) or fs != meta["fs_hz"]:
+                        raise ValueError("acquisition does not match configured sample rate/run")
+                    if any(8*models[m][1]*1e6 > args.post_us for m in MODES):
+                        raise ValueError("snippet post-window is shorter than configured template support")
+                    args.resolved_config = resolve_config(config, run=meta["run_number"], fs_hz=fs, lo=lo,
+                                                         software_commit=args.software_commit)
                     # Keep the archived scalar dtype through SciPy's float32 Welch normalization.
                     fs = meta["fs_hz"]
                     if min(timing["samples"]) < max(pre,post)+CandidateSpool.tile:
@@ -334,28 +459,43 @@ def main():
                     deferred = dict(deferred_bytes=0, deferred_write_s=0., deferred_read_s=0.)
                     peak_deferred = 0
                     phase = time.perf_counter()
-                    if adc is not None:
+                    if adaptive is not None:
+                        deferred_scan_s = 0.
+                        peak_adc_scratch = adaptive_store.file.tell() if adaptive_store is not None else 0
+                        deferred["candidate_spool_bytes"] = 0
+                        deferred["adaptive_selected_adc_bytes"] = peak_adc_scratch
+                        threshold, matched, diagnostic, scale = adaptive_catalog
+                    elif adc is not None:
                         if [(a,b,c) for a,b,c,_ in adc.frames] != [
                             (row["segment"], row["received_index"], row["samples"]) for row in timing
                         ]:
                             raise ValueError("deferred frames differ from accepted event inventory")
+                        accumulator = Revision3Accumulator(meta, config, meta["run_number"])
+                        accumulator.means = {m: complex(stats[m]["mean_I_V"], -stats[m]["mean_Qhardware_V"]) for m in MODES}
+                        def decoded_with_statistics():
+                            for item in adc.replay(scratch.tell):
+                                accumulator.feed(item[0], item[1], item[2])
+                                yield item
                         record_worker_phase("deferred-adc-replay")
                         catalog = scan(None, timing, meta, stats, models, fs, args, profile,
-                                       decoded=adc.replay(scratch.tell), candidate_spool=spool,
+                                       decoded=decoded_with_statistics(), candidate_spool=spool,
                                        inherited=inherited, measured=measured, catalog_dir=temp)
+                        with h5py.File(hdf, "a") as accumulated:
+                            accumulator.finish(accumulated, catalog[0], catalog[1])
                         deferred.update(deferred_bytes=adc.bytes, deferred_write_s=adc.write_s,
                                         deferred_read_s=adc.read_s)
                         peak_deferred = adc.peak
                         adc.close()
                         adc = None
-                    deferred_scan_s = time.perf_counter()-phase
-                    peak_adc_scratch = max(peak_deferred, scratch.tell())
-                    deferred["candidate_spool_bytes"] = scratch.tell()
-                    threshold, matched, diagnostic, scale = catalog
+                    if adaptive is None:
+                        deferred_scan_s = time.perf_counter()-phase
+                        peak_adc_scratch = max(peak_deferred, scratch.tell())
+                        deferred["candidate_spool_bytes"] = scratch.tell()
+                        threshold, matched, diagnostic, scale = catalog
                     bounds = segment_bounds(timing)
                     phase = time.perf_counter()
                     record_worker_phase("catalog-association")
-                    tags, coinc, bg, cross = association(temp, threshold, matched, bounds, fs, round(2e-6*fs))
+                    tags, coinc, bg, cross = association(temp, threshold, matched, bounds, fs, round(args.coincidence_us * 1e-6 * fs))
                     tiers = threshold_association(temp, threshold, bounds, fs)
                     profile["coincidence_s"] = time.perf_counter()-phase
                     phase = time.perf_counter()
@@ -370,17 +510,21 @@ def main():
                     baseline_root_write_s = time.perf_counter()-phase
                     phase = time.perf_counter()
                     validate_roundtrip(hdf, root)
-                    count = validate_baseline(root, reference)
+                    count = validate_baseline(root, reference,
+                                              float(args.resolved_config["spectra"]["mean_bin_hz"]))
                     baseline_check_s = time.perf_counter()-phase
                     record_worker_phase("burst-extension-serialization")
                     counts = write_extension(root, None, timing, meta, scale, models, args,
                                              (threshold, matched, diagnostic, tags, coinc, bg,
-                                              cross, intervals, refs), profile, spool, tiers)
+                                              cross, intervals, refs), profile,
+                                             adaptive_store if adaptive is not None else spool, tiers)
                     phase = time.perf_counter()
                     with uproot.update(root) as result:
                         burst = result["BurstV32"]
                         burst["reconstruction"] = json.dumps(dict(
                             midas_passes=1, certified_reference=args.certify_reference,
+                            adaptive_streaming=bool(args.adaptive_streaming),
+                            adaptive_policy=("adaptive-causal-v1" if args.adaptive_streaming else None),
                             deferred_codec=args.deferred_codec if not args.certify_reference else None,
                             adc_scratch_peak=peak_adc_scratch, noise=noise,
                             applied_by_segment={str(seg): ("inherited" if inherited and seg == min(
@@ -394,6 +538,9 @@ def main():
                                 local[f"{seg}_{mode}_provenance"] = json.dumps(dict(
                                     training_start=start, training_samples=length,
                                     sigma_v=model.sigma, training_peak_rms=model.training_peak_rms, applied=False))
+                        _write_r3_provenance(
+                            burst, config_json, args.resolved_config, config_digest,
+                            meta["run_number"], config["vna_validation"]["first_expected_run"])
                     profile["serialization_s"] += time.perf_counter()-phase
                     phase = time.perf_counter()
                     with uproot.open(root) as result:
@@ -409,6 +556,8 @@ def main():
                             after.st_ino,after.st_size,after.st_mtime_ns):
                         raise ValueError("RAW changed during reconstruction")
                     os.link(root, args.output)
+                    if adaptive_store is not None:
+                        adaptive_store.close()
                     validation_s = baseline_check_s+time.perf_counter()-phase
                     if args.export_noise and state is not None:
                         with uproot.open(args.output) as result:

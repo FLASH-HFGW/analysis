@@ -96,6 +96,25 @@ def scan(source, timing, meta, stats, config, fs, args, profile, decoded=None, c
         mean = complex(stats[mode]["mean_I_V"], -stats[mode]["mean_Qhardware_V"])
         return (words[i] * scale[i] - 1j * words[q] * scale[q] - mean).astype(np.complex64)
 
+    revision3 = bool(getattr(args, "revision3", False))
+    if revision3:
+        required = ("template_decay_multiples", "psd_floor_relative_to_median", "welch_nfft")
+        missing = [name for name in required if name not in vars(args)]
+        if missing:
+            raise ValueError("Revision 3 matched-filter configuration missing: " + ", ".join(missing))
+        if (not np.isfinite(float(args.template_decay_multiples))
+                or float(args.template_decay_multiples) <= 0
+                or not np.isfinite(float(args.psd_floor_relative_to_median))
+                or float(args.psd_floor_relative_to_median) <= 0
+                or int(args.welch_nfft) != args.welch_nfft
+                or int(args.welch_nfft) <= 0):
+            raise ValueError("Revision 3 matched-filter configuration has invalid type or range")
+        filter_options = dict(
+            template_decay_multiples=float(args.template_decay_multiples),
+            psd_floor_relative_to_median=float(args.psd_floor_relative_to_median),
+            welch_nfft=int(args.welch_nfft))
+    else:
+        filter_options = {}
     stream = blocks(source, timing, meta, profile) if decoded is None else decoded
     for segment_number, (segment, seq) in enumerate(groupby(stream, key=lambda row: row[0])):
         warm = inherited if segment_number == 0 and inherited else {}
@@ -105,7 +124,7 @@ def scan(source, timing, meta, stats, config, fs, args, profile, decoded=None, c
         training = current.shape[1] // 2
         def fit(mode):
             train = voltage(current[:, :training], mode)
-            model = ImpulseFilter(train, fs, *config[mode])
+            model = ImpulseFilter(train, fs, *config[mode], **filter_options)
             if measured is not None:
                 model.training_peak_rms = float(np.max(abs(train))/detectors[MODES.index(mode)].rms)
                 measured[segment, mode] = (first_index, training, model)
@@ -354,20 +373,43 @@ def write_extension(path, source, timing, meta, scale, models, args, catalogs, p
             directory["model"] = json.dumps(dict(
                 center_hz=models[mode][0], decay_s=models[mode][1], training_start=start,
                 training_samples=length, psd_floor=model.floor, sigma_v=model.sigma,
-                radius=model.radius, kind="provisional causal exponential ringdown"))
+                radius=model.radius, kind="provisional causal exponential ringdown",
+                template_decay_multiples=float(args.template_decay_multiples),
+                psd_floor_relative_to_median=float(args.psd_floor_relative_to_median),
+                welch_nfft=int(args.welch_nfft)))
         burst["schema"] = json.dumps(dict(
-            version="3.2-experimental", fs_hz=float(meta["fs_hz"]), modes=MODES,
+            version="root-v32-production-3", policy="3.2-production-revision3", fs_hz=float(meta["fs_hz"]), modes=MODES,
             iq_convention=meta["iq_convention"], scale_v_per_count=scale.tolist(),
             channel_pairs=json.loads(meta["pairs_json"]), timing="received sample ordinal",
+            spectral_psd=dict(
+                kind="mean_incoherent_bilateral_psd", unit="V^2/Hz",
+                input_grid_hz=float(args.revision3_psd_coverage["input_bin_hz"]),
+                bin_width_hz=float(args.resolved_config["spectra"]["mean_bin_hz"]),
+                complete_windows=int(args.revision3_psd_coverage["complete_windows"]),
+                samples_used=int(args.revision3_psd_coverage["samples_used"]),
+                samples_per_window=int(args.revision3_psd_coverage["samples_per_window"]),
+                frequency_first_hz=-float(meta["fs_hz"])/2,
+                frequency_last_hz=float(meta["fs_hz"])/2-
+                float(args.resolved_config["spectra"]["mean_bin_hz"]),
+                bin_count=int(round(float(meta["fs_hz"]) /
+                                    float(args.resolved_config["spectra"]["mean_bin_hz"]))),
+                normalization=dict(
+                    fft="complex FFT divided by input window sample count",
+                    power="absolute square before incoherent window mean",
+                    rebin="width-weighted mean of input PSD densities",
+                    accumulation_dtype="float64",
+                    storage_dtype=args.resolved_config["spectra"]["storage_dtype"])),
             raw_adler32=args.raw_adler32, trigger=args.trigger, dead_us=args.dead_us,
             pre_us=args.pre_us, post_us=args.post_us, coincidence_us=args.coincidence_us,
             retention=list(getattr(args, "retain", RETENTION)), missing_snippet=NO_SNIPPET,
-            waveform_source=("candidate-adjacent decoded spool" if isinstance(spool, CandidateSpool)
-                             else "decoded scratch spool" if spool is not None else "MIDAS replay")))
+            waveform_source=("adaptive retained-interval store" if getattr(args, "adaptive_streaming", False)
+                             else "candidate-adjacent decoded spool" if isinstance(spool, CandidateSpool)
+                             else "decoded scratch spool" if spool is not None else "MIDAS replay"),
+            adaptive_selection_policy=("adaptive-causal-v1" if getattr(args, "adaptive_streaming", False) else None)))
         tree = burst.mktree("adc", {f"ch{i}": np.dtype("int16") for i in range(6)})
         profile["serialization_s"] += time.perf_counter()-begin
         if spool is not None:
-            for words in (spool.fetch(intervals) if isinstance(spool, CandidateSpool)
+            for words in (spool.fetch(intervals) if hasattr(spool, "fetch")
                           else snippets_from_spool(spool, intervals, profile)):
                 begin = time.perf_counter()
                 tree.extend({f"ch{i}": words[i] for i in range(6)})

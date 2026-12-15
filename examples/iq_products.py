@@ -26,10 +26,19 @@ def write_json(path, obj):
     path.write_text(json.dumps(json_value(obj), indent=2, allow_nan=False) + "\n")
 
 
+def require_native_anomalies(file):
+    if "anomalies" not in file:
+        raise ValueError(
+            "native v3.1 anomaly catalogs are absent under the active Revision 3 policy; "
+            "this report requires a v3.1-compatible product"
+        )
+
+
 class Product:
     def __init__(self, file):
         self.file = file
         self.metadata = dict(file["metadata"].attrs)
+        self.native_anomalies = "anomalies" in file
         self.fs = self.metadata["fs_hz"]
         self.run = int(self.metadata["run_number"])
         self.spectra = file["spectra"]
@@ -87,6 +96,7 @@ class Product:
         return result
 
     def excursions(self, mode):
+        require_native_anomalies(self.file)
         rows = self.file[f"anomalies/{mode}/population"][:]
         return {str(k): {name: int(rows[name][rows["threshold_rms"] == k].sum()) for name in
                          ("observed_samples", "above_samples", "episodes")}

@@ -25,7 +25,9 @@ class CompactSpectra:
         self.group = group
         self.compression = args.compression
         self.first_hz = -(n // 2)
-        self.starts = np.arange(0, n, args.bin_hz, dtype=np.int64)
+        self.revision3 = getattr(args, "revision3", False)
+        bin_hz = args.bin_hz
+        self.starts = np.arange(0, n, bin_hz, dtype=np.int64)
         self.widths = np.diff(np.r_[self.starts, n])
         group.attrs.update(profile="compact", frequency_spacing_hz=1,
                            frequency_first_hz=self.first_hz, frequency_count=n,
@@ -48,8 +50,11 @@ class CompactSpectra:
         self.band_rows = {}
         for mode in modes:
             mode_group = group.create_group(mode)
-            self.window_rows[mode] = spectrum_rows(
-                mode_group, "window_psd", len(self.starts), "f4", "V^2/Hz", self.compression)
+            if not self.revision3:
+                self.window_rows[mode] = spectrum_rows(
+                    mode_group, "window_psd", len(self.starts), "f4", "V^2/Hz", self.compression)
+            else:
+                self.window_rows[mode] = None
             self.band_rows[mode] = []
             for index, (start, stop) in enumerate(self.bands):
                 complex_band = self.band_product == "fft"
@@ -70,7 +75,8 @@ class CompactSpectra:
             np.maximum(self.maxima[mode], ordered, out=self.maxima[mode])
         density = (np.add.reduceat(ordered, self.starts, dtype=np.float64) /
                    self.widths).astype(np.float32)
-        append_row(self.window_rows[mode], density)
+        if self.window_rows[mode] is not None:
+            append_row(self.window_rows[mode], density)
         for (start, stop), dataset in zip(self.bands, self.band_rows[mode]):
             if self.band_product == "fft":
                 indices = np.arange(self.first_hz + start, self.first_hz + stop)
@@ -83,11 +89,33 @@ class CompactSpectra:
 
     def finish(self, n_windows):
         self.group.attrs["stored_windows"] = n_windows
+        source_n = len(next(iter(self.sums.values())))
+        self.group.attrs["sample_rate_hz"] = float(self.group.attrs.get("sample_rate_hz", source_n * 1.0))
         for mode, total in self.sums.items():
             group = self.group[mode]
             mean = total / n_windows if n_windows else np.full_like(total, np.nan)
-            group.create_dataset("mean_psd", data=mean.astype(np.float32),
-                                 compression=self.compression).attrs["unit"] = "V^2/Hz"
+            if self.revision3:
+                mean = np.add.reduceat(mean, self.starts, dtype=np.float64) / self.widths
+            ten = group.create_dataset("mean_psd", data=mean.astype(np.float32),
+                                      compression=self.compression)
+            ten.attrs.update(unit="V^2/Hz", estimator="run-averaged bilateral PSD at 10 Hz bins")
+            target_edges = np.linspace(-self.group.attrs.get("sample_rate_hz", 5_000_000.) / 2,
+                                        self.group.attrs.get("sample_rate_hz", 5_000_000.) / 2,
+                                        16385, dtype=np.float64)
+            source_edges = np.linspace(-self.group.attrs.get("sample_rate_hz", 5_000_000.) / 2,
+                                       self.group.attrs.get("sample_rate_hz", 5_000_000.) / 2,
+                                       source_n + 1, dtype=np.float64)
+            source_density = self.sums[mode] / n_windows if n_windows else np.full(source_n, np.nan)
+            cumulative = np.r_[0., np.cumsum(source_density, dtype=np.float64)]
+            integral = np.interp(target_edges, source_edges, cumulative)
+            rebinned = np.diff(integral) / np.diff(target_edges)
+            wide = group.create_dataset("mean_psd_305hz", data=rebinned.astype(np.float32),
+                                        compression=self.compression)
+            wide.attrs.update(unit="V^2/Hz", estimator="run-averaged bilateral 1 Hz source PSD rebin",
+                              frequency_first_hz=float(target_edges[0]),
+                              frequency_last_hz=float(target_edges[-1]),
+                              bin_width_hz=float(target_edges[1]-target_edges[0]),
+                              power_conserving_partial_edges=True)
             if mode in self.maxima:
                 peak = self.maxima[mode]
                 if not n_windows:

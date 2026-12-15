@@ -13,7 +13,7 @@ import h5py
 import numpy as np
 from scipy.fft import fft
 
-from iq_acquisition_metadata import PAIRS, number
+from iq_acquisition_metadata import PAIRS, number, extract_coordinates
 from iq_thermometers import Thermometers
 from iq_compact_spectra import CompactSpectra, ShortSpectra, append_row as append, spectrum_rows
 
@@ -106,7 +106,14 @@ def table(group, name, columns):
     return d
 
 
-def process(reader, odb, output, args, *, on_adc=None):
+def native_anomaly_enabled(args):
+    value = getattr(args, "native_anomalies", True)
+    if type(value) is not bool:
+        raise ValueError("native_anomalies must be an explicit boolean")
+    return value
+
+
+def process(reader, odb, output, args, *, on_adc=None, on_adc_config=None):
     equipment = odb["Equipment"]
     adc = equipment["NetBox"]["Settings"]
     fs = number(adc["Sampling_rate_MS"], "Sampling_rate_MS") * 1e6
@@ -144,7 +151,8 @@ def process(reader, odb, output, args, *, on_adc=None):
         spectra.attrs["profile"] = args.product
         spectra.create_dataset("frequency_hz", data=np.fft.fftfreq(n, 1/fs))
     stats = output.create_group("statistics")
-    anomalies = output.create_group("anomalies")
+    native_anomalies = native_anomaly_enabled(args)
+    anomalies = output.create_group("anomalies") if native_anomalies else None
     histogram_group = output.create_group("histograms")
     histograms = {}
     event_starts, event_serials = [], []
@@ -240,11 +248,15 @@ def process(reader, odb, output, args, *, on_adc=None):
             meta.attrs.update(midas_layout=layout, channels_present=channels_present, pairs_json=json.dumps(pairs),
                               mapping_source="BOR" if adc.get("IQ_channel_pairs") else
                               ("legacy historical mapping" if layout == "SPEC" else "explicit pilot configuration"))
+            if on_adc_config is not None:
+                coordinates = extract_coordinates(odb, iq_sign=-1, bor_timestamp=int(header.timestamp))
+                on_adc_config(pairs, scale, fs, coordinates)
             buffers = {m: np.empty(n, np.complex64) for m in pairs}
             clipped = {m: np.zeros(2, dtype=np.int64) for m in pairs}
             if args.product == "compact":
                 compact = CompactSpectra(spectra, n, pairs, args)
-                short = ShortSpectra(fs, pairs, args.compression, args.workers)
+                if not getattr(args, "revision3", False):
+                    short = ShortSpectra(fs, pairs, args.compression, args.workers)
             for mode, (ci, cq) in pairs.items():
                 if compact is None:
                     spectrum_rows(spectra, mode, n, "f4" if args.product == "psd" else "c8",
@@ -254,13 +266,14 @@ def process(reader, odb, output, args, *, on_adc=None):
                 table(stats, mode, [(k, "<f8") for k in METRICS] + [
                     ("peak_offset_samples","<i8"), ("clip_I","<i8"), ("clip_Q","<i8"),
                     ("parseval_relative_error","<f8")])
-                group = anomalies.create_group(mode)
-                table(group, "episodes", [(k,"<i8") for k in (
-                    "window","received_index","duration_samples","peak_received_index",
-                    "start_serial","start_offset_samples","peak_serial","peak_offset_samples")] +
-                    [("threshold_rms","<f8"),("peak_ac_V","<f8")])
-                table(group, "population", [("window","<i8"),("threshold_rms","<f8"),
-                      ("observed_samples","<i8"),("above_samples","<i8"),("episodes","<i8")])
+                if native_anomalies:
+                    group = anomalies.create_group(mode)
+                    table(group, "episodes", [(k,"<i8") for k in (
+                        "window","received_index","duration_samples","peak_received_index",
+                        "start_serial","start_offset_samples","peak_serial","peak_offset_samples")] +
+                        [("threshold_rms","<f8"),("peak_ac_V","<f8")])
+                    table(group, "population", [("window","<i8"),("threshold_rms","<f8"),
+                          ("observed_samples","<i8"),("above_samples","<i8"),("episodes","<i8")])
                 totals[mode] = []
         size = len(channels[0])
         append(digitizer, (serial, header.timestamp, received, size, segment))
@@ -330,28 +343,29 @@ def process(reader, odb, output, args, *, on_adc=None):
                 append(stats[mode], row)
                 totals[mode].append((n, first[0], values, peak, *clipped[mode]))
                 profile["hdf5_rows_s"] += time.perf_counter() - started
-                started = time.perf_counter()
-                ac = np.abs(z - np.complex64(complex(values[0], -values[1])))
-                for threshold in args.thresholds:
-                    spans = list(runs(ac > threshold*values[3]))
-                    rows = []
-                    for a,b in spans:
-                        local = int(ac[a:b].argmax()) + a
-                        start_index, peak_index = first[0]+a, first[0]+local
-                        start_event = bisect_right(event_starts, start_index) - 1
-                        peak_event = bisect_right(event_starts, peak_index) - 1
-                        rows.append((window, start_index, b-a, peak_index,
-                                     event_serials[start_event], start_index-event_starts[start_event],
-                                     event_serials[peak_event], peak_index-event_starts[peak_event],
-                                     threshold, ac[local]))
-                    if rows:
-                        episodes = anomalies[mode]["episodes"]
-                        end = len(episodes)
-                        episodes.resize(end + len(rows), axis=0)
-                        episodes[end:] = rows
-                    append(anomalies[mode]["population"], (window, threshold, n,
-                           sum(b-a for a,b in spans), len(spans)))
-                profile["anomalies_s"] += time.perf_counter() - started
+                if native_anomalies:
+                    started = time.perf_counter()
+                    ac = np.abs(z - np.complex64(complex(values[0], -values[1])))
+                    for threshold in args.thresholds:
+                        spans = list(runs(ac > threshold*values[3]))
+                        rows = []
+                        for a,b in spans:
+                            local = int(ac[a:b].argmax()) + a
+                            start_index, peak_index = first[0]+a, first[0]+local
+                            start_event = bisect_right(event_starts, start_index) - 1
+                            peak_event = bisect_right(event_starts, peak_index) - 1
+                            rows.append((window, start_index, b-a, peak_index,
+                                         event_serials[start_event], start_index-event_starts[start_event],
+                                         event_serials[peak_event], peak_index-event_starts[peak_event],
+                                         threshold, ac[local]))
+                        if rows:
+                            episodes = anomalies[mode]["episodes"]
+                            end = len(episodes)
+                            episodes.resize(end + len(rows), axis=0)
+                            episodes[end:] = rows
+                        append(anomalies[mode]["population"], (window, threshold, n,
+                               sum(b-a for a,b in spans), len(spans)))
+                    profile["anomalies_s"] += time.perf_counter() - started
             fill = 0
         received += size
 
@@ -363,7 +377,8 @@ def process(reader, odb, output, args, *, on_adc=None):
     save_residual()
     if compact is not None:
         compact.finish(len(windows))
-        short.finish(output.create_group("short_psd"), received)
+        if short is not None:
+            short.finish(output.create_group("short_psd"), received)
     for mode, rows in totals.items():
         counts, starts, metrics, peaks, clip_i, clip_q = zip(*rows)
         r = np.asarray(metrics)

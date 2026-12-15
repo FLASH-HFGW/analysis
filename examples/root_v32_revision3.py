@@ -1,0 +1,81 @@
+import hashlib
+import json
+import numpy as np
+MODES=("TM010","TM011","TM012")
+class Revision3Accumulator:
+    def __init__(self, meta, config, run):
+        self.fs=int(round(float(meta["fs_hz"])))
+        self.scale=np.asarray(json.loads(meta["bor_settings_json"])["Channel_range_mV"],float)[:6]*(0.002/65535)
+        self.pairs=json.loads(meta["pairs_json"]); self.config=config; self.run=int(run)
+        seed=int.from_bytes(hashlib.sha256((str(run)+":3.2-production-revision3").encode()).digest()[:8],"little")
+        self.rng=np.random.default_rng(seed); self.count=0
+        self.sum6=np.zeros(6,np.float64); self.outer=np.zeros((6,6),np.float64)
+        self.sumz={m:0j for m in MODES}
+        self.iq=[np.zeros((2,1024),np.int64) for _ in MODES]
+        self.ac=[np.zeros(1024,np.int64) for _ in MODES]; self.phase=[np.zeros(360,np.int64) for _ in MODES]
+        self.const=[np.zeros((256,256),np.int64) for _ in MODES]; self.phase_diff=[np.zeros(360,np.int64) for _ in range(3)]
+        self.random={}; self.random_starts={}; self.random_masks={}; self.seg_first={}; self.seg_max={}; self.means={}
+    def _candidate(self, segment, sec):
+        key=(int(segment),int(sec))
+        if key not in self.random:
+            start=int(self.rng.integers(0,max(1,self.fs-5000)))+sec*self.fs
+            self.random[key]=np.zeros((6,5000),np.int16)
+            self.random[key][...] = -32768
+            self.random_starts[key]=start
+            self.random_masks[key]=np.zeros(5000, dtype=bool)
+            self.seg_max.setdefault(int(segment),0)
+        return self.random[key], self.random_starts[key]
+    def feed(self, segment, start, words):
+        words=np.asarray(words,dtype=np.int16); n=words.shape[1]; stop=int(start+n); seg=int(segment)
+        self.seg_first.setdefault(seg,int(start)); self.seg_max[seg]=max(self.seg_max.get(seg,0),stop)
+        volts=words.astype(np.float64)*self.scale[:,None]; self.count+=n
+        self.sum6+=volts.sum(axis=1); self.outer+=volts@volts.T
+        for mi,m in enumerate(MODES):
+            ci,cq=self.pairs[m]; z=volts[ci]-1j*volts[cq]; self.sumz[m]+=z.sum()
+            center=self.means.get(m,0j); ac=z-center
+            self.iq[mi][0]+=np.histogram(volts[ci],np.linspace(-self.scale[ci]*32768,self.scale[ci]*32768,1025))[0]
+            self.iq[mi][1]+=np.histogram(volts[cq],np.linspace(-self.scale[cq]*32768,self.scale[cq]*32768,1025))[0]
+            self.ac[mi]+=np.histogram(np.abs(ac),np.linspace(0,max(self.scale[ci],self.scale[cq])*46341,1025))[0]
+            self.phase[mi]+=np.histogram(np.angle(ac),np.linspace(-np.pi,np.pi,361))[0]
+            lim=max(self.scale[ci],self.scale[cq])*32768; self.const[mi]+=np.histogram2d(ac.real,ac.imag,bins=256,range=[[-lim,lim],[-lim,lim]])[0].astype(np.int64)
+        base=self.seg_first[seg]
+        for sec in range(max(0,(start-base)//self.fs),(stop-base)//self.fs+1):
+            key=(seg,sec); arr,random_start=self._candidate(seg,sec); lo=max(start,base+random_start); hi=min(stop,base+random_start+5000)
+            if lo<hi:
+                a,b=lo-(base+random_start),hi-(base+random_start)
+                arr[:,a:b]=words[:,lo-start:hi-start]
+                self.random_masks[key][a:b]=True
+        centered={m:(volts[self.pairs[m][0]]-1j*volts[self.pairs[m][1]])-self.means.get(m,0j) for m in MODES}
+        for pi,(left,right) in enumerate((("TM010","TM011"),("TM010","TM012"),("TM011","TM012"))):
+            valid=(np.abs(centered[left])>0)&(np.abs(centered[right])>0)
+            self.phase_diff[pi]+=np.histogram(np.angle(centered[left][valid]*np.conj(centered[right][valid])),np.linspace(-np.pi,np.pi,361))[0]
+    def finish(self,h5,thresholds=None,matched=None):
+        g=h5.require_group("revision3"); g.attrs["policy"]="3.2-production-revision3"; g.attrs["population"]="all valid ADC samples"; g.attrs["sample_count"]=self.count
+        g.attrs["axis_convention"]="I/Q original volts; AC amplitude and phase centered by global complex mean; phase [-pi,pi)"
+        if not self.count: raise ValueError("Revision 3 accumulator received no samples")
+        mean=self.sum6/self.count; g.create_dataset("adc_covariance_v2",data=self.outer/self.count-mean[:,None]*mean[None,:]); g.create_dataset("adc_mean_v",data=mean)
+        for mi,m in enumerate(MODES):
+            mg=g.require_group(m); mg.create_dataset("iq_histogram",data=self.iq[mi]); mg.create_dataset("ac_amplitude_histogram",data=self.ac[mi]); mg.create_dataset("phase_histogram",data=self.phase[mi]); mg.create_dataset("iq_constellation",data=self.const[mi])
+        for i,name in enumerate(("TM010_TM011","TM010_TM012","TM011_TM012")): g.create_dataset("phase_difference_"+name,data=self.phase_diff[i])
+        rows=[]; samples=[]
+        # The policy is one interval per complete acquisition second.  A
+        # candidate in a partial final second may be fully captured, but is
+        # still ineligible and must not be serialized.
+        for (seg,sec),arr in sorted(self.random.items()):
+            base=self.seg_first[seg]
+            complete_seconds=(self.seg_max[seg]-base)//self.fs
+            if sec >= complete_seconds:
+                continue
+            base=self.seg_first[seg]; start=base+self.random_starts[(seg,sec)]
+            volts=arr.astype(np.float64)*self.scale[:,None]
+            rms=[]
+            for m in MODES:
+                i,q=self.pairs[m]; z=volts[i]-1j*volts[q]-self.means.get(m,0j)
+                rms.append(float(np.sqrt(np.mean(np.abs(z)**2))))
+            rows.append((seg,start,start+5000,0,*rms,0,0,0,0)); samples.append(arr.T)
+        dt=[("segment","i8"),("start","i8"),("stop","i8"),("adc_offset","i8"),("rms_tm010","f8"),("rms_tm011","f8"),("rms_tm012","f8"),("overlap_3rms","i1"),("overlap_5rms","i1"),("overlap_7rms","i1"),("matched_overlap","i1")]
+        g.create_dataset("random_noise_catalog",data=np.asarray(rows,dtype=dt))
+        g.create_dataset("random_noise_adc",data=np.concatenate(samples) if samples else np.empty((0,6),np.int16))
+        g.attrs["random_seed_policy"]="sha256(run,policy)"; g.attrs["random_interval_samples"]=5000
+        g.attrs["random_valid_intervals"]=len(rows)
+        g.attrs["phase_difference_pairs"]="TM010_TM011,TM010_TM012,TM011_TM012"

@@ -12,12 +12,12 @@ THRESHOLDS = (3, 5, 7)
 class ImpulseFilter:
     """Finite-support approximation to the two-sided GLS correlation."""
 
-    def __init__(self, noise, fs, center_hz, decay_s, average="mean", *, psd=None):
+    def __init__(self, noise, fs, center_hz, decay_s, average="mean", *, psd=None, template_decay_multiples=8, psd_floor_relative_to_median=1e-4, welch_nfft=8192):
         if not (0 < decay_s and abs(center_hz) < fs / 2):
             raise ValueError("invalid ringdown coordinates")
-        t = np.arange(int(np.ceil(8 * decay_s * fs))) / fs
+        t = np.arange(int(np.ceil(template_decay_multiples * decay_s * fs))) / fs
         self.template = np.exp((-1 / decay_s + 2j * np.pi * center_hz) * t)
-        nfft = max(8192, 8 * len(t))
+        nfft = max(int(welch_nfft), 8 * len(t))
         if psd is None:
             if len(noise) < 2 * nfft:
                 raise ValueError("insufficient training data for the template")
@@ -25,7 +25,7 @@ class ImpulseFilter:
         self.psd = np.asarray(psd)
         if self.psd.shape != (nfft,) or not np.all(np.isfinite(self.psd) & (self.psd >= 0)):
             raise ValueError("invalid PSD grid or density")
-        self.floor = float(np.median(self.psd) * 1e-4)
+        self.floor = float(np.median(self.psd) * psd_floor_relative_to_median)
         if not np.isfinite(self.floor) or self.floor <= 0:
             raise ValueError("degenerate noise PSD")
         inverse = np.fft.ifft(np.fft.fft(self.template, nfft) /

@@ -1,5 +1,9 @@
 #!/bin/bash
 # Shared environment for the LNF SLURM workers. Source this file.
+if [[ -z ${HFGW_REPO_ROOT:-} ]]; then
+    HFGW_REPO_ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
+fi
+export HFGW_REPO_ROOT
 if [[ -n ${HFGW_CVMFS_ROOT:-} ]]; then
     CVMFS_ROOT=$HFGW_CVMFS_ROOT
 elif [[ -d /cvmfs/sft-flash.infn.it/modules/modulefiles/x86_64-el9 ]]; then
@@ -16,7 +20,10 @@ command -v module >/dev/null 2>&1 || { echo 'Environment Modules is unavailable'
 module use "$MODULE_DIR"
 module load gfal/1.9.0
 PACKAGE_PATH="$CVMFS_ROOT/package/python3.9/site-packages"
-export PYTHONPATH="$PACKAGE_PATH:$CVMFS_ROOT/package/midas/python:$CVMFS_ROOT/FLASH/lib/fllib:${PYTHONPATH:-}"
+# Third-party development dependencies remain on the authoritative personal CVMFS paths.
+# Repository-local imports are derived from the worktree root and are kept separate.
+HFGW_CVMFS_PYTHONPATH="/cvmfs/mazzitel-personalrepo.infn.it/package/python3.9/site-packages:/cvmfs/mazzitel-personalrepo.infn.it/package/midas/python:/cvmfs/mazzitel-personalrepo.infn.it/FLASH/lib/flli"
+export PYTHONPATH="$HFGW_REPO_ROOT/examples:$HFGW_REPO_ROOT/autoreco:$HFGW_CVMFS_PYTHONPATH"
 export X509_CERT_DIR=/cvmfs/grid.cern.ch/etc/grid-security/certificates
 export SSL_CERT_DIR="$X509_CERT_DIR"
 export PYTHONDONTWRITEBYTECODE=1

@@ -1,0 +1,42 @@
+import importlib.util
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent
+SPEC = importlib.util.spec_from_file_location("stage2_worker", ROOT / "stage2_worker.py")
+worker = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(worker)
+
+
+class Stage2WorkerDiagnosticsTest(unittest.TestCase):
+    @unittest.skipUnless(Path("/usr/bin/time").exists(), "worker time utility is unavailable in this environment")
+    def test_failed_phase_preserves_separate_logs_and_exit_code(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            diagnostics = Path(tmp) / "results" / "run06753"
+            diagnostics.mkdir(parents=True)
+            command = [sys.executable, "-c", "import sys; print('stdout-marker'); print('stderr-marker', file=sys.stderr); sys.exit(7)"]
+            with self.assertRaises(subprocess.CalledProcessError) as raised:
+                worker.timed(command, diagnostics, "native")
+            self.assertEqual(raised.exception.returncode, 7)
+            self.assertIn("stdout-marker", (diagnostics / "native.stdout.log").read_text())
+            self.assertIn("stderr-marker", (diagnostics / "native.stderr.log").read_text())
+            result = json.loads((diagnostics / "native.result.json").read_text())
+            self.assertEqual(result["exit_code"], 7)
+            self.assertIsInstance(result["max_rss_kib"], int)
+
+    def test_failure_stage_is_explicit_and_per_run(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            diagnostics = Path(tmp) / "results" / "run06890"
+            worker.record_failure(diagnostics, "native_reconstruction", RuntimeError("candidate spool limit"))
+            self.assertEqual((diagnostics / "failure_stage").read_text(), "native_reconstruction\n")
+            payload = json.loads((diagnostics / "failure.json").read_text())
+            self.assertEqual(payload["stage"], "native_reconstruction")
+            self.assertEqual(payload["message"], "candidate spool limit")
+
+
+if __name__ == "__main__":
+    unittest.main()
