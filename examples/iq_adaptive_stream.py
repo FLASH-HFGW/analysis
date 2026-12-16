@@ -163,9 +163,13 @@ class AdaptiveStreamer:
         self.threshold = Rows(self.directory, EPISODE)
         self.matched = Rows(self.directory, MATCHED)
         threshold_cfg = config.get("threshold", {})
-        self.catalog_thresholds = tuple(threshold_cfg.get("catalog_rms_multiples", (3, 5, 7)))
-        self.aggregate_thresholds = tuple(threshold_cfg.get("aggregate_rms_multiples", self.catalog_thresholds))
+        self.rms_multiples = tuple(threshold_cfg["rms_multiples"]) if "rms_multiples" in threshold_cfg else tuple(threshold_cfg.get("catalog_rms_multiples", (3, 5, 7)))
+        self.catalog_thresholds = self.rms_multiples
+        self.aggregate_thresholds = self.rms_multiples
         self.adaptive_noise_rejection_rms = float(threshold_cfg.get("adaptive_noise_rejection_rms", 3))
+        self.strict_exceedance = bool(threshold_cfg.get("strict_exceedance", True))
+        if threshold_cfg.get("waveform_retention", "matched_only") != "matched_only":
+            raise ValueError("active Revision 5 requires matched_only waveform retention")
         self.mode_sinks = [EpisodeRows(self.directory, i) for i in range(3)]
         self.aggregate_rows = []
         self.raw_requests = 0
@@ -197,8 +201,9 @@ class AdaptiveStreamer:
             self.filters[mode] = model
             self.detectors[mode] = Episodes(
                 float(np.sqrt(np.mean(np.abs(centered) ** 2))),
-                thresholds=self.catalog_thresholds,
-                aggregate_thresholds=self.aggregate_thresholds)
+                thresholds=self.rms_multiples,
+                aggregate_thresholds=self.rms_multiples,
+                strict_exceedance=self.strict_exceedance)
             self.diagnostics[(int(segment), mode)] = (int(start), len(train), model)
             self.stats[mode] = [len(train), float(centered.real.mean()), float(centered.imag.mean()), float(np.sum(np.abs(centered) ** 2))]
         self.training.clear()
@@ -238,14 +243,14 @@ class AdaptiveStreamer:
             amp = np.abs(centered)
             before = len(self.mode_sinks[mi].rows)
             self.detectors[mode].feed(amp, int(start), int(segment))
-            for cut in self.catalog_thresholds:
+            for cut in self.rms_multiples:
                 peaks = []
-                mask = amp > cut * rms
+                mask = (amp > cut * rms) if self.strict_exceedance else (amp >= cut * rms)
                 edges = np.flatnonzero(np.diff(mask, prepend=False, append=False))
                 for lo, hi in zip(edges[::2], edges[1::2]):
                     peak = int(start + lo + np.argmax(amp[lo:hi]))
                     peaks.append(peak)
-                if cut == 3:
+                if cut == self.rms_multiples[0]:
                     threshold_peaks[mi].extend(peaks)
             model = self.filters[mode]
             carry = getattr(model, "_adaptive_carry", np.empty(0, dtype=np.complex64))

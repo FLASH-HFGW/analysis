@@ -128,6 +128,18 @@ def main():
         if data["output"]["policy"] != POLICY or data.get("schema") != "root-v32-production-5" or data["processing"].get("native_anomalies") is not False: raise ValueError("wrong Revision 5 configuration")
         run_config.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n")
         load_config(run_config)
+        storage_cfg = data["storage"]
+        output_cfg = data["output"]
+        environment_cfg = data["environment"]
+        if output_cfg["transfer_checksum"] != storage_cfg["checksum"] or not output_cfg["atomic_promotion"]:
+            raise ValueError("inconsistent Revision 5 publication configuration")
+        if output_cfg["collision_policy"] != "reject_incompatible_existing":
+            raise ValueError("unsupported publication collision policy")
+        os.environ["R3_GFAL_RETRY_COUNT"] = str(storage_cfg["retry_count"])
+        os.environ["R3_GFAL_TIMEOUT_S"] = str(storage_cfg["timeout_s"])
+        os.environ["X509_CERT_DIR"] = str(environment_cfg["certificate_dir"])
+        os.environ["SSL_CERT_DIR"] = str(environment_cfg["certificate_dir"])
+        os.environ["OMP_NUM_THREADS"] = str(environment_cfg["threads"])
         from run3_storage import download_raw
         stage = "raw_download"
         refresh_bearer(); download_raw(raw_info["url"], raw)
@@ -148,14 +160,16 @@ def main():
             published_compact = None
             publication = "NOT_REQUESTED"
         else:
-            from run3_storage import PRODUCTION, publish
-            destination = f"{PRODUCTION}/v3.2/run{run:05d}_iq_v3.2.root"
+            from run3_storage import publish
+            destination_root = storage_cfg["endpoint"].rstrip("/") + "/" + storage_cfg["production_directory"].strip("/")
+            canonical_name = data["output"]["canonical_name"].replace("NNNNN", f"{run:05d}")
+            destination = destination_root + "/" + canonical_name
             stage = "publication"
-            refresh_bearer(); remote = publish(compact, destination, run=run, strict_identity=True)
+            refresh_bearer(); remote = publish(compact, destination, run=run, strict_identity=True, temporary_suffix_policy=output_cfg["temporary_suffix_policy"])
             published_compact = verify_compact_publication(
                 destination, local["compact"], remote)
             publication = "PASS"
-        receipt = {"run": run, "policy": POLICY, "config_sha256": sha256(run_config), "git_commit": job["git_commit"], "source_bundle_sha256": source_digest, "raw": raw_info, "local": local, "published_compact": published_compact, "stages": stages, "environment": json.loads((diagnostics / "environment.json").read_text()), "free_disk_before": free_before, "free_disk_after_publication": shutil.disk_usage(Path.cwd()).free, "validation": "PASS", "publication_mode": publication_mode, "publication": publication}
+        receipt = {"run": run, "policy": POLICY, "config_sha256": sha256(run_config), "git_commit": job["git_commit"], "source_bundle_sha256": source_digest, "raw": raw_info, "local": local, "published_compact": published_compact, "stages": stages, "environment": json.loads((diagnostics / "environment.json").read_text()), "free_disk_before": free_before, "free_disk_after_publication": shutil.disk_usage(Path.cwd()).free, "validation": "PASS", "publication_mode": publication_mode, "publication": publication, "storage": {"endpoint": storage_cfg["endpoint"], "raw_directory": storage_cfg["raw_directory"], "production_directory": storage_cfg["production_directory"], "checksum": storage_cfg["checksum"], "retry_count": storage_cfg["retry_count"], "timeout_s": storage_cfg["timeout_s"]}}
         (diagnostics / "receipt.json").write_text(json.dumps(receipt, indent=2, sort_keys=True) + "\n")
         raw.unlink(); native.unlink()
     except Exception as error:

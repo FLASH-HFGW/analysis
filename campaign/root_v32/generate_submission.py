@@ -1,0 +1,67 @@
+#!/usr/bin/env python3
+"""Generate, but never submit, a Revision 5 HTCondor job from committed inputs."""
+import argparse, hashlib, json, shutil
+from pathlib import Path
+from build_source_bundle import build
+from root_v32_config import load
+
+
+def write_job(repo, run, raw, output, config_path):
+    config, _, config_digest = load(config_path)
+    if config["schema"] != "root-v32-production-5":
+        raise ValueError("submission generator requires Revision 5 configuration")
+    output.mkdir(parents=True, exist_ok=False)
+    bundle = output / "bundle"
+    bundle.mkdir()
+    commit, source_sha = build(repo, bundle)
+    shutil.copy2(Path(repo) / "campaign/root_v32/stage2_worker.sh", bundle / "worker.sh")
+    raw = dict(raw)
+    required = {"url", "bytes", "sha256", "adler32"}
+    if set(raw) != required:
+        raise ValueError("raw manifest must contain exactly url, bytes, sha256 and adler32")
+    run_manifest = {"run": int(run), "git_commit": commit, "source_bundle_sha256": source_sha,
+                    "raw": raw, "publication_mode": "production",
+                    "resources": {"scratch_limit_gib": float(config["processing"]["max_scratch_gib"]),
+                                  "disk_reserve_gib": float(config["resources"]["htcondor_disk_gib"]),
+                                  "output_reserve_gib": 2.0},
+                    "config_sha256": config_digest}
+    (output / "job.json").write_text(json.dumps(run_manifest, indent=2, sort_keys=True)+"\n")
+    shutil.copy2(config_path, output / "run-config.json")
+    canonical = config["output"]["canonical_name"].replace("NNNNN", f"{int(run):05d}")
+    disk = int(config["resources"]["htcondor_disk_gib"])
+    sub = f"""universe = vanilla
+executable = bundle/worker.sh
+arguments = job.json
+output = stdout
+error = stderr
+log = condor.log
+request_cpus = {int(config['resources']['htcondor_cpu'])}
+request_memory = {float(config['resources']['htcondor_memory_gib']):g}GB
+request_disk = {disk}GB
+should_transfer_files = YES
+when_to_transfer_output = ON_EXIT
+transfer_input_files = bundle/source.tar.gz,bundle/worker.sh,job.json,run-config.json
+transfer_output_files = results
+use_oauth_services = t1
+t1_oauth_permissions = profile,iam,group,offline_access
++FlashV32Run = {int(run)}
+queue 1
+"""
+    (output / f"run{int(run):05d}.sub").write_text(sub)
+    (output / "manifest.json").write_text(json.dumps({"run": int(run), "commit": commit,
+        "source_bundle_sha256": source_sha, "config_sha256": config_digest,
+        "compact_name": canonical}, indent=2, sort_keys=True)+"\n")
+    return commit, source_sha
+
+
+def main():
+    ap=argparse.ArgumentParser()
+    ap.add_argument("--repo", type=Path, default=Path(__file__).resolve().parents[2])
+    ap.add_argument("--run", type=int, required=True)
+    ap.add_argument("--raw-manifest", type=Path, required=True)
+    ap.add_argument("--config", type=Path, required=True)
+    ap.add_argument("--output", type=Path, required=True)
+    a=ap.parse_args()
+    commit, digest = write_job(a.repo.resolve(), a.run, json.loads(a.raw_manifest.read_text()), a.output.resolve(), a.config.resolve())
+    print(json.dumps({"git_commit": commit, "source_bundle_sha256": digest}, sort_keys=True))
+if __name__ == "__main__": main()

@@ -74,7 +74,7 @@ def resources(row):
 
 def prepare(directory, row, pilot, attempt, bundle, exclude_hosts=(), *, waveform_policy="FULL"):
     directory.mkdir()
-    for name in ("source.tar.gz", "deps.tar.gz", "worker.sh"):
+    for name in ("source.tar.gz", "worker.sh"):
         os.link(bundle / name, directory / name)
     cap, disk = resources(row)
     atomic(directory / "job.json", dict(record=row, pilot=pilot, attempt=attempt, scratch_limit_gib=cap,
@@ -97,11 +97,10 @@ request_disk = {disk}GB
 should_transfer_files = YES
 when_to_transfer_output = ON_EXIT
 max_transfer_output_mb = 4096
-transfer_input_files = source.tar.gz,deps.tar.gz,job.json,run.json
+transfer_input_files = source.tar.gz,job.json,run.json
 transfer_output_files = results
-want_io_proxy = true
 use_oauth_services = t1
-t1_oauth_permissions = profile,email,openid,offline_access
+t1_oauth_permissions = profile,iam,group,offline_access
 +FlashV32Attempt = "{attempt}"
 +FlashV32Staged = false
 +FlashV32Run = {row["run"]}

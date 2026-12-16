@@ -351,7 +351,11 @@ def write_extension(path, source, timing, meta, scale, models, args, catalogs, p
                           "mode_a mode_b window_us left_method right_method count", 2, 1))
     counts = {}
     with uproot.update(path) as file:
-        file.file.compression = uproot.ZSTD(4)
+        out_cfg = getattr(args, "resolved_config", {}).get("output", {})
+        codec = out_cfg.get("compression", "zstd"); level = int(out_cfg.get("compression_level", 4))
+        compressors = {"none": None, "zlib": uproot.ZLIB(level), "zstd": uproot.ZSTD(level), "lz4": uproot.LZ4(level)}
+        if codec not in compressors: raise ValueError(f"unsupported ROOT compression codec: {codec}")
+        file.file.compression = compressors[codec]
         burst = file.mkdir("BurstV32")
         noise = burst.mkdir("noise")
         segments = {}
@@ -420,6 +424,8 @@ def write_extension(path, source, timing, meta, scale, models, args, catalogs, p
             waveform_source=("adaptive retained-interval store" if getattr(args, "adaptive_streaming", False)
                              else "candidate-adjacent decoded spool" if isinstance(spool, CandidateSpool)
                              else "decoded scratch spool" if spool is not None else "MIDAS replay"),
+            threshold_rms_multiples=list(getattr(args, "rms_multiples", getattr(args, "catalog_thresholds", (3, 5, 7)))),
+            adaptive_noise_rejection_rms=float(getattr(args, "adaptive_noise_rejection_rms", 3)),
             adaptive_selection_policy=("adaptive-causal-v1" if getattr(args, "adaptive_streaming", False) else None),
             spectral_archive=("native 1 Hz run-averaged rectangular PSD; 10 Hz and 305.17578125 Hz products are derived offline"
                              if r4 else "Revision 3 archived PSD")))

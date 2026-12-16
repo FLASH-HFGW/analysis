@@ -179,7 +179,7 @@ def certified_baseline(source, hdf, args, reference, models, profile, spool, inh
 def baseline(source, path, args, callback, reference, *, on_adc_config=None):
     options = Namespace(source=source, output=path, split_pairs=args.split_pairs,
                         product="compact", bin_hz=args.revision3_bin_hz, max_psd=False, band=[],
-                        band_product="psd", compression=None, thresholds=list(getattr(args, "aggregate_thresholds", (3, 5, 7))),
+                        band_product="psd", compression=None, thresholds=list(getattr(args, "rms_multiples", getattr(args, "aggregate_thresholds", (3, 5, 7)))),
                         max_events=args.max_events, software_commit=args.software_commit,
                         archive_midas_aux=args.max_events is None, workers=1, revision3=True, revision4=getattr(args, "revision4", False))
     with h5py.File(path, "w") as out:
@@ -368,11 +368,14 @@ def main():
     args.revision3 = True
     args.revision4 = config["schema"] in ("root-v32-production-4", "root-v32-production-5")
     args.revision5 = config["schema"] == "root-v32-production-5"
-    args.catalog_thresholds = tuple(config["threshold"].get("catalog_rms_multiples", (3, 5, 7)))
-    args.aggregate_thresholds = tuple(config["threshold"].get("aggregate_rms_multiples", args.catalog_thresholds))
+    args.rms_multiples = tuple(config["threshold"]["rms_multiples"]) if args.revision5 else tuple(config["threshold"].get("catalog_rms_multiples", (3, 5, 7)))
+    args.catalog_thresholds = args.rms_multiples
+    args.aggregate_thresholds = args.rms_multiples
     args.adaptive_noise_rejection_rms = config["threshold"].get("adaptive_noise_rejection_rms", 3)
     args.training_samples = int(config["processing"].get("training_samples", 0))
     args.adaptive_streaming = bool(config["processing"].get("adaptive_streaming", False))
+    if args.revision5 and not args.adaptive_streaming:
+        parser.error("Revision 5 requires adaptive_streaming=true")
     args.native_anomalies = bool(config["processing"].get("native_anomalies", True))
     args.template_decay_multiples = config["matched_filter"]["template_decay_multiples"]
     args.psd_floor_relative_to_median = config["matched_filter"]["psd_floor_relative_to_median"]

@@ -58,8 +58,9 @@ class ImpulseFilter:
 class Episodes:
     """Join adjacent above-threshold samples within a continuity segment."""
 
-    def __init__(self, rms, rows=None, thresholds=THRESHOLDS, aggregate_thresholds=None):
+    def __init__(self, rms, rows=None, thresholds=THRESHOLDS, aggregate_thresholds=None, strict_exceedance=True):
         self.rms = rms
+        self.strict_exceedance = bool(strict_exceedance)
         self.rows = [] if rows is None else rows
         self.thresholds = tuple(int(t) for t in thresholds)
         if tuple(sorted(set(self.thresholds))) != self.thresholds or any(t <= 0 for t in self.thresholds):
@@ -84,7 +85,7 @@ class Episodes:
 
     def _aggregate_feed(self, amp, start, segment):
         for threshold in self.aggregate_thresholds:
-            mask = amp > threshold * self.rms
+            mask = (amp > threshold * self.rms) if self.strict_exceedance else (amp >= threshold * self.rms)
             edges = np.flatnonzero(np.diff(mask, prepend=False, append=False))
             pending = self.aggregate_pending.pop(threshold, None)
             self.aggregate[threshold]["above_samples"] += int(mask.sum())
@@ -106,7 +107,7 @@ class Episodes:
     def feed(self, amp, start, segment):
         self._aggregate_feed(amp, start, segment)
         for threshold in self.thresholds:
-            mask = amp > threshold * self.rms
+            mask = (amp > threshold * self.rms) if self.strict_exceedance else (amp >= threshold * self.rms)
             edges = np.flatnonzero(np.diff(mask, prepend=False, append=False))
             pending = self.pending.pop(threshold, None)
             for lo, hi in zip(edges[::2], edges[1::2]):

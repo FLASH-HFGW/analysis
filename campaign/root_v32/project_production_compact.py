@@ -181,7 +181,7 @@ def build_3rms_aggregate(threshold_src, tuple_src, live_time):
         ("mode", "i8"), ("window_us", "f8"), ("multiplicity", "i8"),
         ("count", "i8"), ("rate_hz", "f8"), ("live_time_s", "f8")])
 
-def complete_random_selection(timing, catalog, fs_hz):
+def complete_random_selection(timing, catalog, fs_hz, interval_samples=5000):
     """Select catalog rows belonging to complete, gap-free segment seconds."""
     segments = np.asarray(timing["segment"])
     received = np.asarray(timing["received_index"])
@@ -201,7 +201,7 @@ def complete_random_selection(timing, catalog, fs_hz):
     keep = np.zeros(len(catalog["start"]), dtype=bool)
     for i, (segment, start, stop) in enumerate(zip(catalog["segment"], catalog["start"], catalog["stop"])):
         segment = int(segment); base = bases[segment]
-        if int(stop)-int(start) != 5000:
+        if int(stop)-int(start) != int(interval_samples):
             raise ValueError("random interval length is not 1 ms")
         local = int(start)-base
         keep[i] = 0 <= local and local//int(round(fs_hz)) < complete[segment]
@@ -267,11 +267,14 @@ def project_revision5(src, target, classes, schema, run):
                "BurstV32/coincidences"}
     with uproot.recreate(target, compression=src.file.compression) as out:
         dirs = {"": out}
+        if "BurstV32" in classes:
+            dirs["BurstV32"] = out.mkdir("BurstV32")
         for name, kind in sorted(classes.items(), key=lambda item: item[0].count("/")):
             if kind == "TDirectory" and name != "BurstV32":
                 parent, _, leaf = name.rpartition("/")
+                if parent not in dirs:
+                    raise ValueError(f"directory parent is missing: {parent}")
                 dirs[name] = dirs[parent].mkdir(leaf)
-        dirs["BurstV32"] = out.mkdir("BurstV32")
         def new_tree(path, source_tree):
             parent, _, leaf = path.rpartition("/")
             return dirs[parent].mktree(leaf, dtypes(source_tree))
@@ -302,25 +305,27 @@ def project_revision5(src, target, classes, schema, run):
                 write_copy(src[path], new_tree(path, src[path]))
         random_catalog = src["revision3/random_noise_catalog"].arrays(library="np")
         timing = src["Timing/digitizer_events"].arrays(library="np")
-        random_keep, _, complete = complete_random_selection(timing, random_catalog, 5_000_000)
+        sample_rate = float(schema.get("fs_hz", 5_000_000))
+        random_samples = int(json.loads(str(src["revision3/Attributes"])).get("random_interval_samples", round(sample_rate * 0.001)))
+        random_keep, _, complete = complete_random_selection(timing, random_catalog, int(sample_rate), interval_samples=random_samples)
         if int(random_keep.sum()) != sum(complete.values()):
             raise ValueError("invalid Revision 5 random interval selection")
         random_adc = src["revision3/random_noise_adc"].arrays(library="np")["value"]
         random_out = {k: v[random_keep].copy() for k, v in random_catalog.items()}
-        random_out["adc_offset"] = np.arange(int(random_keep.sum()), dtype=np.int64) * 5000
+        random_out["adc_offset"] = np.arange(int(random_keep.sum()), dtype=np.int64) * random_samples
         write_tree(dirs["revision3"], "random_noise_catalog", random_out)
         write_array_tree(dirs["revision3"], "random_noise_adc", "value",
-                         select_random_payload(random_catalog, random_adc, random_keep))
+                         select_random_payload(random_catalog, random_adc, random_keep, interval_samples=random_samples))
         attrs = json.loads(str(src["revision3/Attributes"]))
         attrs["random_valid_intervals"] = int(random_keep.sum())
         attrs["random_partial_intervals_excluded"] = int((~random_keep).sum())
         dirs["revision3"]["Attributes"] = json.dumps(attrs, sort_keys=True)
         dirs["BurstV32"]["schema"] = json.dumps(dict(schema, version=POLICY_R5,
             source_policy=schema.get("version"), derived_catalogs=False,
-            threshold_waveform_requests=False, retention=["matched-only", "catalog-thresholds-5-7-9"]))
+            threshold_waveform_requests=False, retention=["matched-only", "configured-threshold-catalogs"]))
         dirs["BurstV32"]["policy"] = json.dumps({"policy": POLICY_R5, "run": run,
             "derived_catalogs": "not retained; reconstructable offline from primary catalogs",
-            "threshold_catalogs": [5, 7, 9], "aggregate_thresholds": [3, 5, 7, 9]}, sort_keys=True)
+            "threshold_rms_multiples": schema.get("threshold_rms_multiples", [5, 7, 9])}, sort_keys=True)
     return {"policy": POLICY_R5, "source": str(src)}
 
 
@@ -344,8 +349,9 @@ def project(source, target, run):
         snippet_keep = refs["keep"]
         timing = src["Timing/digitizer_events"].arrays(library="np")
         random_catalog = src["revision3/random_noise_catalog"].arrays(library="np")
+        random_samples = int(round(fs_hz * 0.001))
         random_keep, random_bases, random_complete = complete_random_selection(
-            timing, random_catalog, fs_hz=5_000_000)
+            timing, random_catalog, fs_hz=fs_hz, interval_samples=random_samples)
         if int(random_keep.sum()) != sum(random_complete.values()):
             raise ValueError("random catalog is not one deterministic interval per complete second")
         cluster_src = src["BurstV32/threshold_clusters"]
@@ -468,8 +474,8 @@ def project(source, target, run):
             write_tree(dirs["BurstV32"], "3rms_aggregate", {k:agg[k] for k in agg.dtype.names})
             random_catalog_out = {k: v[random_keep].copy() for k, v in random_catalog.items()}
             random_adc = src["revision3/random_noise_adc"].arrays(library="np")["value"]
-            selected_adc = select_random_payload(random_catalog, random_adc, random_keep)
-            random_catalog_out["adc_offset"] = np.arange(int(random_keep.sum()), dtype=np.int64)*5000
+            selected_adc = select_random_payload(random_catalog, random_adc, random_keep, interval_samples=random_samples)
+            random_catalog_out["adc_offset"] = np.arange(int(random_keep.sum()), dtype=np.int64)*random_samples
             write_tree(dirs["revision3"], "random_noise_catalog", random_catalog_out)
             write_array_tree(dirs["revision3"], "random_noise_adc", "value", selected_adc)
             attrs = json.loads(str(src["revision3/Attributes"]))

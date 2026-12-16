@@ -404,7 +404,7 @@ def validate_revision5(source, output, run):
                "BurstV32/coincidences"}
     if output_objects & omitted:
         raise ValueError("Revision 5 derived catalog is present")
-    expected_objects = source_objects - omitted
+    expected_objects = (source_objects - omitted - NATIVE_ANOMALIES) | {"BurstV32/policy"}
     if output_objects != expected_objects:
         raise ValueError(f"Revision 5 inventory mismatch missing={expected_objects-output_objects} extra={output_objects-expected_objects}")
     schema = json.loads(str(output["BurstV32/schema"]))
@@ -412,8 +412,17 @@ def validate_revision5(source, output, run):
         raise ValueError("Revision 5 schema/policy mismatch")
     if schema.get("threshold_waveform_requests") is not False:
         raise ValueError("Revision 5 threshold waveform policy mismatch")
+    thresholds = schema.get("threshold_rms_multiples")
+    if (not isinstance(thresholds, list) or thresholds != sorted(set(thresholds))
+            or any(type(value) is not int or value <= 0 for value in thresholds)):
+        raise ValueError("Revision 5 threshold list is missing or invalid")
+    for data in source["BurstV32/threshold"].iterate(["rms_multiple"], library="np", step_size=STEP):
+        if np.any(~np.isin(data["rms_multiple"], thresholds)):
+            raise ValueError("source threshold catalog contains an unconfigured threshold")
     policy = json.loads(str(output["BurstV32/policy"]))
-    if policy.get("policy") != POLICY_R5 or policy.get("derived_catalogs") is not None and not str(policy.get("derived_catalogs")).startswith("not retained"):
+    if (policy.get("policy") != POLICY_R5
+            or policy.get("threshold_rms_multiples") != thresholds
+            or policy.get("derived_catalogs") is not None and not str(policy.get("derived_catalogs")).startswith("not retained")):
         raise ValueError("Revision 5 provenance mismatch")
     snippet_mapping = snippet_map(source, retain_threshold_waveforms=False)
     compare_stream(expected(source["BurstV32/threshold"], mappings=(("snippet", snippet_mapping),)), output["BurstV32/threshold"])

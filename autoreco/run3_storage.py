@@ -19,13 +19,24 @@ def gfal(tool, *args, missing=False):
     token = json.loads(credentials.read_text())["access_token"]
     if not isinstance(token, str) or not token:
         raise ValueError("HTCondor t1 access token is unavailable")
-    result = subprocess.run(["gfal-" + tool, *map(str, args)], capture_output=True, text=True,
-                            env=dict(os.environ, BEARER_TOKEN=token))
-    if result.returncode:
+    retries = max(1, int(os.environ.get("R3_GFAL_RETRY_COUNT", "1")))
+    timeout = float(os.environ.get("R3_GFAL_TIMEOUT_S", "3600"))
+    last = None
+    for attempt in range(retries):
+        try:
+            result = subprocess.run(["gfal-" + tool, *map(str, args)], capture_output=True, text=True,
+                                    env=dict(os.environ, BEARER_TOKEN=token), timeout=timeout)
+        except subprocess.TimeoutExpired as error:
+            last = error
+            continue
+        if result.returncode == 0:
+            return result.stdout
+        last = result
         if missing and re.search(r"(?i)\b404\b|no such file or directory", result.stderr):
             return None
-        raise RuntimeError(f"gfal-{tool}: {result.stderr.strip()}")
-    return result.stdout
+    if isinstance(last, subprocess.TimeoutExpired):
+        raise RuntimeError(f"gfal-{tool}: timeout after {timeout}s")
+    raise RuntimeError(f"gfal-{tool}: {last.stderr.strip()}")
 
 
 def size(url, missing=False):
@@ -133,7 +144,7 @@ def verify_existing(path, destination, identity, run):
         return verify(destination, local_identity(existing))
 
 
-def publish(path, destination, *, probe=False, run=None, strict_identity=False):
+def publish(path, destination, *, probe=False, run=None, strict_identity=False, temporary_suffix_policy="partial-uuid"):
     """Verify the remote payload before and after atomic promotion."""
     identity = local_identity(path)
     gfal("mkdir", "-p", destination.rsplit("/", 1)[0])
@@ -141,6 +152,8 @@ def publish(path, destination, *, probe=False, run=None, strict_identity=False):
         if strict_identity:
             return verify(destination, identity)
         return verify_existing(path, destination, identity, run)
+    if temporary_suffix_policy != "partial-uuid":
+        raise ValueError(f"unsupported temporary publication suffix policy: {temporary_suffix_policy}")
     staged = destination + ".partial-" + uuid.uuid4().hex
     second = staged + "-probe"
     print(f"GFAL staging: {staged}", flush=True)

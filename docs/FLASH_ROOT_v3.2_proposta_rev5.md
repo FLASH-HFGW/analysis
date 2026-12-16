@@ -8,7 +8,7 @@ Revision 5 is the configurable production consolidation. It is implemented in th
 
 The authoritative configuration is `config/root_v32_production.json`, schema `root-v32-production-5`, policy `3.2-production-revision5-configurable`. It retains the Revision 4 primary products: one-Hz bilateral run-averaged PSDs, exact streaming scalar statistics, distributions, covariance, matched-filter candidates and exact six-channel int16 ADC snippets, random-noise snippets, timing, calibration, VNA and provenance. ADC decoding is one sequential RAW pass.
 
-Catalog thresholds are independently configurable and default to `[5, 7, 9]` RMS. Aggregate statistics thresholds default to `[3, 5, 7, 9]` RMS. The adaptive noise-rejection threshold is separate and defaults to 3 RMS; matched-filter SNR defaults to 6. Catalog thresholds produce individual episode rows; aggregate-only thresholds produce bounded summary rows in `BurstV32/threshold_aggregate`. Threshold events never request ADC waveforms. ADC waveform retention is matched-only, with merged segment-clipped intervals and exact int16 samples.
+One authoritative threshold list is `threshold.rms_multiples`, defaulting to `[5, 7, 9]` RMS and used for episode catalogs, counts, occupancy, aggregates, coincidence/background summaries and random-snippet overlap masks. The adaptive noise-rejection parameter remains an independent 3 RMS setting and is not an event threshold; matched-filter SNR defaults to 6. Threshold events never request ADC waveforms. ADC waveform retention is matched-only, with merged segment-clipped intervals and exact int16 samples.
 
 The default Revision 5 output does not retain `BurstV32/tags`, `BurstV32/threshold_coincidences`, `BurstV32/threshold_clusters`, `BurstV32/threshold_parents`, or `BurstV32/coincidences`. `BurstV32/cross_method` uses direct references to retained threshold and matched primary rows. These derived associations remain reconstructable offline from the retained primary catalogs and configuration; statistics-only thresholds are not reconstructable as individual events.
 
@@ -20,7 +20,7 @@ Resolved configuration, original configuration digest, software Git commit, sour
 
 ## Verification status
 
-Passed: existing focused Revision 3/4 suites (32 tests), Revision 5 contract tests (4 tests), syntax checks and `git diff --check`. The Revision 5 producer/projector/validator path has been structurally exercised by unit tests, but a complete production-scale synthetic producer-to-projector-to-validator run is still outstanding and no new real-data result is claimed.
+Passed: existing focused Revision 3/4 suites, Revision 5 contract tests, syntax checks and `git diff --check`. The actual producer → projector → independent validator synthetic integration passes for the default and an alternative threshold list using ten 5 MHz production-sized callbacks, deterministic nonzero noise, boundary injections, one RAW decode pass, nonzero catalogs, exact snippets, random snippets, one-Hz PSD and inventory validation. No new real-data result is claimed.
 
 ## References
 

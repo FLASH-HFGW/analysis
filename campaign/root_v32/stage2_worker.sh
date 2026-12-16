@@ -3,8 +3,6 @@ set -euo pipefail
 mkdir -p results
 export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 NUMEXPR_NUM_THREADS=1
 export PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
-export X509_CERT_DIR=/cvmfs/grid.cern.ch/etc/grid-security/certificates
-export SSL_CERT_DIR="$X509_CERT_DIR"
 JOB_JSON="$1"
 EXPECTED_SOURCE_SHA=$(/usr/bin/python3.9 - "$JOB_JSON" <<'PY'
 import json
@@ -25,7 +23,7 @@ if [[ "$ACTUAL_SOURCE_SHA" != "$EXPECTED_SOURCE_SHA" ]]; then
   echo "source bundle SHA-256 mismatch: expected $EXPECTED_SOURCE_SHA, got $ACTUAL_SOURCE_SHA" >&2
   exit 1
 fi
-mkdir -p source deps
+mkdir -p source
 tar -xzf source.tar.gz -C source
 if [[ -e source/source ]]; then
   echo "invalid nested source/source extraction layout" >&2
@@ -35,11 +33,22 @@ for required in   source/examples/reconstruct_iq_v32_single.py   source/examples
 do
   [[ -f "$required" ]] || { echo "missing source bundle entry: $required" >&2; exit 1; }
 done
-tar -xzf deps.tar.gz -C deps
-export PYTHONPATH="$PWD/source/examples:$PWD/source/campaign/root_v32:$PWD/source/autoreco:$PWD/source:/cvmfs/mazzitel-personalrepo.infn.it/package/python3.9/site-packages:/cvmfs/mazzitel-personalrepo.infn.it/package/midas/python:/cvmfs/mazzitel-personalrepo.infn.it/FLASH/lib/flli"
+mapfile -t CONFIG_ENV < <(/usr/bin/python3.9 - source/config/root_v32_production.json <<'PYCFG'
+import json, sys
+c=json.load(open(sys.argv[1], encoding="utf-8"))
+for key in ("python", "cvmfs_python_path", "midas_path", "flash_library_path", "module", "certificate_dir"):
+    print(c["environment"][key])
+PYCFG
+)
+[[ "${#CONFIG_ENV[@]}" -eq 6 ]] || { echo "failed to read configured CVMFS environment" >&2; exit 1; }
+PYTHON_BIN="${CONFIG_ENV[0]}"
+export PYTHONNOUSERSITE=1
+export X509_CERT_DIR="${CONFIG_ENV[5]}" SSL_CERT_DIR="${CONFIG_ENV[5]}"
+export PYTHONPATH="$PWD/source/examples:$PWD/source/campaign/root_v32:$PWD/source/autoreco:$PWD/source:${CONFIG_ENV[1]}:${CONFIG_ENV[2]}:${CONFIG_ENV[3]}"
 if ! command -v gfal-copy >/dev/null 2>&1; then
   source /etc/profile.d/modules.sh
   module use /cvmfs/mazzitel-personalrepo.infn.it/modules/modulefiles/x86_64-el9
-  module load gfal/1.9.0
+  module load "${CONFIG_ENV[4]}"
 fi
-exec /usr/bin/python3.9 source/campaign/root_v32/stage2_worker.py "$1"
+command -v "$PYTHON_BIN" >/dev/null 2>&1 || { echo "configured Python is unavailable: $PYTHON_BIN" >&2; exit 1; }
+exec "$PYTHON_BIN" source/campaign/root_v32/stage2_worker.py "$1"
