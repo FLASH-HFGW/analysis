@@ -179,6 +179,23 @@ def print_summary(record):
           "Q0/beta1/beta2/q22 not exposed by adaptive.py")
 
 
+def fit_paths(mode, paths, reference=DEFAULT_REFERENCE):
+    """Fit one validated triplet and return the structured result, never stdout."""
+    if mode not in MODES:
+        raise ValueError(f"Unsupported cavity mode: {mode}")
+    data = {port: load_trace(paths[port]) for port in PORTS}
+    grid = data["S22"][:, 0]
+    if any(not np.array_equal(data[port][:, 0], grid) for port in PORTS):
+        raise ValueError("The three traces do not have an identical frequency grid")
+    fitter = Fitter(Path(reference))
+    result = adaptive.fit(fitter, mode, data)
+    curves, residuals = model_arrays(data, result["selected"])
+    record = summary(result, paths, data, {"mode": mode, "path": Path(reference)})
+    record["provenance"] = dict(fitter.provenance,
+                                cli_sha256=digest(Path(__file__).read_bytes()))
+    return record, curves, residuals
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--mode", required=True, choices=MODES)
@@ -189,17 +206,12 @@ def main(argv=None):
     parser.add_argument("--json", dest="json_path", type=Path)
     parser.add_argument("--reference", type=Path, default=DEFAULT_REFERENCE)
     args = parser.parse_args(argv)
-    paths, data = validate_inputs(args)
-    fitter = Fitter(args.reference)
-    result = adaptive.fit(fitter, args.mode, data)
-    curves, residuals = model_arrays(data, result["selected"])
-    record = summary(result, paths, data, {
-        "mode": args.mode, "path": args.reference,
-    })
-    record["provenance"] = dict(fitter.provenance, cli_sha256=digest(Path(__file__).read_bytes()))
+    paths = {"S12": args.s12, "S21": args.s21, "S22": args.s22}
+    record, curves, residuals = fit_paths(args.mode, paths, args.reference)
     if args.plot:
         args.plot.parent.mkdir(parents=True, exist_ok=True)
-        make_plot(args.plot, data, curves, residuals, args.mode)
+        make_plot(args.plot, {port: load_trace(paths[port]) for port in PORTS},
+                  curves, residuals, args.mode)
     if args.json_path:
         args.json_path.parent.mkdir(parents=True, exist_ok=True)
         args.json_path.write_text(json.dumps(record, indent=2, allow_nan=False) + "\n")

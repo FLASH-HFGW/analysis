@@ -370,3 +370,22 @@ exact model degeneracy, so they are not independently identifiable absolute
 quantities. The current three-record CVMFS comparison uses the same archived
 fields for its TM010/TM011/TM012 scalar records; no new fit is required to
 populate them.
+
+
+## Incremental updater checkpoint - 16 December 2026
+
+The standalone `reporting/vna_fit.py` functionality is now exposed through the
+non-interactive `reporting/vna_update.py` coordinator and
+`reporting/vna_update.sh` launcher. The external SQLite database is
+`/home/mazzitel/HFGW/analysis-work/vna-operational/vna.sqlite3`; it is outside
+Git and uses WAL locking. Initialization imported 185 TWPA fit results, three
+separate Run 680 FET references and 186 historical association rows without
+refitting. The actual raw-directory dry-run found 207 new complete sessions, 40
+pending measurements and no modified known inputs. No new fits were executed.
+
+The updater stores complete numerical results and explicit scientific fields,
+uses SHA-256 session keys and stable-file checks, persists each new fit before
+association/export, and records temporal candidates separately from verified
+operational applicability. Logbook failures are non-fatal. The 207 complete
+sessions remain unprocessed pending explicit authorization for the fitting
+backlog.

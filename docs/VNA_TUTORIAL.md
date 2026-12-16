@@ -67,6 +67,49 @@ factor two and must not be conflated. The adaptive implementation exposes
 formal errors for f0 and QL; unavailable per-parameter errors are reported as
 unavailable rather than inferred.
 
+## Incremental automatic update
+
+The operational database is outside Git at
+`/home/mazzitel/HFGW/analysis-work/vna-operational/vna.sqlite3`. Bootstrap it
+from the preserved archive without fitting:
+
+    source reporting/vna_environment.sh development
+    python3 reporting/vna_update.py init
+
+Inspect the actual raw directory without changing the database or running fits:
+
+    python3 reporting/vna_update.py update --dry-run
+
+A real non-interactive update scans stable files, fits only new complete
+sessions, commits each result immediately, attempts read-only logbook
+association, and writes atomic CSV exports:
+
+    python3 reporting/vna_update.py update
+    python3 reporting/vna_update.py status
+    python3 reporting/vna_update.py export
+
+The database stores trace paths, timestamps, SHA-256 digests, session keys,
+complete adaptive results, formal uncertainties, f0_hz, loaded_q, q0, beta1,
+beta2, q22, chi2_ndof, fit status, quality flags, provenance, run timestamps
+and temporal associations. Exports are `chronological_calibrations.csv`,
+`run_calibrations.csv`, `fit_anomalies.csv` and `pending_measurements.csv`
+under `analysis-work/vna-operational/exports/`. Historical FET references and
+historical association evidence remain in separate tables and are never used
+as operational TWPA associations. A temporal candidate uses the latest
+completed calibration before run start; it is not proof of operational
+applicability. Runs spanning the next calibration completion are flagged.
+
+The launcher uses absolute paths, an exclusive lock and daily logs. A crontab
+entry can be installed later by an operator (installation is intentionally not
+performed by this repository task):
+
+    */15 * * * * /home/mazzitel/HFGW/worktrees/vna-calibration/reporting/vna_update.sh
+
+If logbook access fails, completed fits remain stored and association is retried
+on the next update. Incomplete or unstable files remain pending. The updater
+does not call `refresh.py`, which repeats previous adaptive fits, and this task
+does not process the 207 newly discovered complete sessions.
+
 ## No-fit report reproduction
 
 To reproduce the archived baseline report without fitting, use the existing
