@@ -10,7 +10,7 @@ from zoneinfo import ZoneInfo
 
 import numpy as np
 
-from fitting import MODES, PORTS, digest, trace
+from fitting import MODES, PORTS, digest, scientific_summary, trace
 from process import put, read
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "examples"))
@@ -122,6 +122,8 @@ def main():
     sessions = read(db / "measurement_sessions.json")
     old_links = read(b / "results/calibration_to_subrun.json")
     archived = read(db / "archived_twpa_fit_records.json")
+    adaptive = read(db / "adaptive_results.json") if (db / "adaptive_results.json").exists() else []
+    scientific_by_id = {r["id"]: scientific_summary(r) for r in archived + adaptive}
     raw = Path(sessions[0]["files"]["S12"]["path"]).parent
     for old in archived:
         files = {}
@@ -211,6 +213,7 @@ def main():
                 periods[zone] = ("before_group" if z < start else "within_group"
                                  if start <= a and z <= end else "overlaps_or_after_group")
             links.append(dict(id=identifier, group=gid, mode=session["mode"], status=status,
+                              **scientific_by_id.get(identifier, dict.fromkeys(("f0_hz", "loaded_q", "q0", "beta1", "beta2", "chi2_ndof", "fit_status", "quality_flags"))),
                               previous_status=old["status"] if old else "unassigned",
                               phase_b_link=old, matching_boundaries=matched, all_epoch_witnesses=samples,
                               completion_pointers=pointers_for_fit, timing_hypotheses=periods,
@@ -220,7 +223,9 @@ def main():
     for session in sessions:
         if session["id"] not in associated:
             links.append(dict(id=session["id"], mode=session["mode"], group=None,
-                              status="unassigned", previous_status="unassigned",
+                              status="unassigned",
+                              **scientific_by_id.get(session["id"], dict.fromkeys(("f0_hz", "loaded_q", "q0", "beta1", "beta2", "chi2_ndof", "fit_status", "quality_flags"))),
+                              previous_status="unassigned",
                               limit="No supported subrun measurement identity."))
     put(out / "association_decisions.json", links)
     put(out / "configuration_transitions.json", configurations)

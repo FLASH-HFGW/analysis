@@ -11,7 +11,7 @@ matplotlib.use("Agg")
 import matplotlib.dates as mdates
 import matplotlib.pyplot as plt
 
-from fitting import MODES, PORTS, digest
+from fitting import MODES, PORTS, digest, scientific_summary
 from process import put, read
 
 
@@ -74,17 +74,17 @@ def main():
         # Use the same timestamp convention as the adaptive rows.
         dates = [name.removesuffix(".txt").rsplit("_", 2)[-2:] for name in r["files"].values()]
         stamp = min(date + "T" + clock.replace("-", ":") for date, clock in dates)
+        summary = scientific_summary(r)
         rows.append(dict(id=r["id"], mode=r["mode"], filename_time=stamp, source="November archive",
-                         status="archived", f0_hz=r["parameters"]["f0_hz"],
-                         loaded_q=r["parameters"]["Q_loaded"], chi2_ndof=None,
-                         formal_f0_error_hz=None, formal_loaded_q_error=None, rms_S12=None,
-                         rms_S21=None, rms_S22=None, flags="", associations=association(r["id"])))
+                         status="archived", **summary, formal_f0_error_hz=None,
+                         formal_loaded_q_error=None, rms_S12=None, rms_S21=None, rms_S22=None,
+                         flags="", associations=association(r["id"])))
     for r in new:
         selected = r.get("selected", {})
         values = selected.get("values", {})
+        summary = scientific_summary(r)
         rows.append(dict(id=r["id"], mode=r["mode"], filename_time=r["start_unzoned"],
-                         source=r["source"], status=r["status"], f0_hz=values.get("f0"),
-                         loaded_q=values.get("Q_loaded"), chi2_ndof=selected.get("chi2_ndof"),
+                         source=r["source"], status=r["status"], **summary,
                          formal_f0_error_hz=selected.get("f0_error_hz"),
                          formal_loaded_q_error=selected.get("q_error"),
                          **{f"rms_{p}": selected.get("residual_rms", {}).get(p) for p in PORTS},
@@ -97,13 +97,16 @@ def main():
         csv_file(args.output / "fit_anomalies.csv", anomalies)
     csv_file(args.output / "fit_configuration.csv", [
         dict(id=r["id"], mode=r["mode"], source=r["source"], status=r["status"],
-             trace_sha256=json.dumps(r["trace_sha256"]),
+             **scientific_summary(r), trace_sha256=json.dumps(r["trace_sha256"]),
              seed_hz=r.get("configuration", {}).get("seed_hz"),
              linewidth_hz=r.get("configuration", {}).get("linewidth_hz"),
              selected_window_hz=json.dumps(r.get("selected", {}).get("window_hz")),
              trials=json.dumps(r.get("trials", []))) for r in new])
+    scientific_by_id = {r["id"]: scientific_summary(r) for r in old}
+    scientific_by_id.update({r["id"]: scientific_summary(r) for r in new})
     csv_file(args.output / "calibration_to_subrun.csv", [
         dict(id=r["id"], mode=r["mode"], group=r["group"], status=r["status"],
+             **scientific_by_id.get(r["id"], dict.fromkeys(("f0_hz", "loaded_q", "q0", "beta1", "beta2", "chi2_ndof", "fit_status", "quality_flags"))),
              previous_status=r["previous_status"], interpretation_limit=r["limit"],
              phase_b_link=json.dumps(r.get("phase_b_link")),
              endpoint_witnesses=json.dumps(r.get("all_epoch_witnesses", [])),
@@ -131,6 +134,7 @@ def main():
         baseline = read(args.database / "fits" / (r["input_key"] + ".json"))
         p = r["selected"]["values"]
         comparisons.append(dict(id=r["id"], mode=r["mode"], status=r["status"],
+                                **scientific_summary(r),
                                 f0_change_hz=p["f0"] - baseline["parameters"]["f0"],
                                 loaded_q_fractional_change=p["Q_loaded"] / baseline["parameters"]["Q_loaded"] - 1,
                                 residual_window_change_hz=r["window_f0_delta_hz"],

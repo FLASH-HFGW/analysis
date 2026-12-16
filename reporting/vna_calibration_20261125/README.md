@@ -73,6 +73,8 @@ receiver gain calibration. The optional resonance shift is relative to
 the first in-scope fitted triplet of the same mode under the primary clock
 interpretation. The reference fit ID is recorded in every row.
 
+All chronology JSON/CSV rows and fit panels are backed by the stable fit fields `f0_hz`, `loaded_q`, `q0`, `beta1`, `beta2`, `chi2_ndof`, `fit_status` and `quality_flags`; legacy display fields such as `f0_MHz` and `loaded_Q` remain. `Q0` and `beta2` depend on the fixed `beta1` convention and are not independently identifiable absolute quantities.
+
 ## Deck contents
 
 The 12-slide overview precedes four compact chronological tables and 41

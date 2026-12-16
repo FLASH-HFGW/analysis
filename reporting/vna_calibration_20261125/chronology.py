@@ -7,6 +7,8 @@ import json
 from math import log10
 import shutil
 
+from vna_phase_c.fitting import scientific_summary
+
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.dates as mdates
@@ -91,15 +93,16 @@ def build_table(appendix, logbook):
     for fit in sorted(fits, key=lambda f: (f["display_time_utc"], f["mode"], f["id"])):
         key, mode = fit["id"], fit["mode"]
         p = fit["parameters"]
+        summary = scientific_summary(fit)
         support = [span for span in appendix["conditional_intervals"] if span["fit_id"] == key]
         table.append(dict(fit_id=key, mode=mode, scope="Historical reference" if fit["scope"] == HISTORICAL else "In scope",
                           clock=fit["measurement_clock"], sweep_windows_utc=fit["sweep_windows_utc"],
                           trace_files=fit["files"], trace_sha256=fit["sha256"],
-                          f0_MHz=p["f0_hz"]/1e6, loaded_Q=p["Q_loaded"],
+                          **summary, f0_MHz=p["f0_hz"]/1e6, loaded_Q=p["Q_loaded"],
                           reference_fit=refs[mode]["id"],
                           delta_f0_MHz=(p["f0_hz"]-refs[mode]["parameters"]["f0_hz"])/1e6,
-                          fitted_Abs21_dB=20*log10(p["Abs21"]), chi2_ndof=p["chi2_ndof"],
-                          accurate_covariance=fit["accurate_covariance"], quality_flags=fit["fit_quality_flags"],
+                          fitted_Abs21_dB=20*log10(p["Abs21"]),
+                          accurate_covariance=fit["accurate_covariance"],
                           candidate_windows={zone: coverage[key, zone] for zone in (ROME, UTC)},
                           overlapping_sweep_hypotheses=[zone for zone in (ROME, UTC) if overlaps[key, zone]],
                           evidence_supported_intervals=support,

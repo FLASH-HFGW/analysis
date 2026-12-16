@@ -346,3 +346,23 @@ historical `/tmp` paths remain provenance only. Scientific context is unchanged:
 185 TWPA triplets, three FET references, 147 adaptive fits (92 validated, 55
 questionable), and unresolved operational applicability, routing,
 identifiability and absolute RF-to-ADC calibration.
+
+
+## Scientific output schema checkpoint — 16 December 2026
+
+The VNA reporting software now normalizes archived fit records into a stable
+explicit schema without recomputation or modification of historical products.
+Chronology JSON/CSV, Phase C fit-configuration and comparison tables, and
+calibration-to-run association products carry `f0_hz`, `loaded_q`, `q0`,
+`beta1`, `beta2`, `chi2_ndof`, `fit_status` and `quality_flags`. Existing
+identifiers and aliases (`f0_MHz`, `loaded_Q`, `status`, `flags`) are retained.
+The values are recovered from archived `parameters` or adaptive
+`selected.values`; missing values are represented explicitly rather than
+silently inferred.
+
+`fit_status` is distinct from association evidence status. `Q0` and `beta2`
+depend on the fixed, mode-specific `beta1` convention adopted to remove the
+exact model degeneracy, so they are not independently identifiable absolute
+quantities. The current three-record CVMFS comparison uses the same archived
+fields for its TM010/TM011/TM012 scalar records; no new fit is required to
+populate them.

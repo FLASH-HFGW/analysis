@@ -12,9 +12,38 @@ import numpy as np
 PORTS = ("S12", "S21", "S22")
 MODES = ("TM010", "TM011", "TM012")
 
+SCIENTIFIC_OUTPUT_FIELDS = (
+    "f0_hz", "loaded_q", "q0", "beta1", "beta2", "chi2_ndof",
+    "fit_status", "quality_flags",
+)
+
 
 def digest(data):
     return hashlib.sha256(data).hexdigest()
+
+
+def scientific_summary(record):
+    """Flatten archived/computed fit fields without recomputation."""
+    parameters = record.get("parameters")
+    if parameters is None:
+        selected = record.get("selected", {})
+        parameters = selected.get("values", {})
+        selected_chi2 = selected.get("chi2_ndof")
+    else:
+        selected_chi2 = None
+    flags = list(record.get("quality_flags", record.get("fit_quality_flags", [])) or [])
+    status = record.get("status") or record.get("fit_status")
+    if status is None:
+        status = ("validated" if record.get("valid") and not flags else
+                  "questionable" if record.get("valid") else "failed")
+    return dict(
+        f0_hz=parameters.get("f0_hz", parameters.get("f0")),
+        loaded_q=parameters.get("loaded_q", parameters.get("Q_loaded")),
+        q0=parameters.get("q0", parameters.get("Q0")),
+        beta1=parameters.get("beta1"), beta2=parameters.get("beta2"),
+        chi2_ndof=parameters.get("chi2_ndof", selected_chi2),
+        fit_status=status, quality_flags=flags,
+    )
 
 
 def trace(record):

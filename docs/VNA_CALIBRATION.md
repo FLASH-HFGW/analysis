@@ -43,6 +43,25 @@ not a time constant). Adaptive fitting fixes beta1 to a mode-specific gauge (`0.
 amplitudes gauge-dependent; f0 and Q_loaded remain invariant. Formal errors are
 conditional on model, weights and gauge.
 
+### Stable scientific output schema
+
+Every VNA fit row emitted by the reporting software carries the explicit fields
+`f0_hz`, `loaded_q`, `q0`, `beta1`, `beta2`, `chi2_ndof`, `fit_status` and
+`quality_flags`. This applies to JSON chronology records, chronological CSVs,
+fit-configuration and comparison tables, and calibration-to-run association
+products. Existing aliases such as `f0_MHz`, `loaded_Q`, `status` and `flags`
+are preserved. The fields are flattened from the archived `parameters` object
+or the archived adaptive `selected.values` object; no fit is rerun and no
+historical product is overwritten.
+
+The adaptive comparison records use the same schema. `fit_status` is the fit
+classification (`validated`, `questionable` or `failed`); association `status`
+remains the separate evidence classification. `Q0` and `beta2` are not
+independent absolute measurements: both depend on the fixed, mode-specific
+`beta1` convention used to remove the exact model degeneracy.
+
+The schema audit found the previous omissions in four places: the historical chronology exposed `f0_MHz`/`loaded_Q` but not the explicit Hz/Q0/coupling/status fields; Phase C chronological and anomaly rows exposed only `f0_hz`, loaded Q and χ²; fit-configuration and legacy-comparison tables omitted the fit scalars; and association CSV/JSON rows carried evidence status without fit scalars. The normalizer now fills these fields from existing archived records while retaining every prior field and identifier.
+
 `validated` means the implemented minimum/covariance/bound/residual/window and
 seed checks passed. `questionable` means a fit exists with diagnostic flags; it
 is not an automatic rejection. The relative residual threshold is a model

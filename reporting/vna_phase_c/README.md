@@ -46,6 +46,15 @@ Use fresh output directories. Existing fit JSON and NPZ files are immutable:
 `process.py` reuses them only after input-key, fitter-provenance and residual
 digest checks. Reuse frozen inventory/logbook for deterministic reproduction;
 put revised association decisions in a separate `--decisions` directory.
+The reporting schema is shared through `fitting.scientific_summary()`. Every
+chronology, fit-configuration, fit-comparison and calibration-association row
+explicitly includes `f0_hz`, `loaded_q`, `q0`, `beta1`, `beta2`, `chi2_ndof`,
+`fit_status` and `quality_flags`, while preserving legacy aliases. Values are
+recovered from archived `parameters` or adaptive `selected.values` records;
+this is schema normalization, not refitting. `fit_status` is distinct from
+association evidence status. `Q0` and `beta2` remain conditional on the fixed
+mode-specific `beta1` gauge used to remove the model degeneracy.
+
 The 4 December replay matched records exactly apart from optimizer elapsed-time
 text. The 147 adaptive results contain 92 validated and 55 questionable fits;
 systematic TM010 residuals, gauge-dependent Q0/couplings, routing/mode
