@@ -11,6 +11,8 @@ import subprocess
 import sys
 import time
 
+from verify_source_bundle import verify_archive, verify_extracted
+
 POLICY = "3.2-production-revision3-compact-v3-no-native-anomalies"
 MODES = ("TM010", "TM011", "TM012")
 ANOMALIES = tuple(f"{m}/Anomalies/{k}" for m in MODES for k in ("episodes", "population"))
@@ -55,6 +57,13 @@ def environment():
         result["modules"][name] = {"file": module.__file__, "version": getattr(module, "__version__", None)}
     return result
 
+def verify_source_integrity(job):
+    archive = Path("source.tar.gz")
+    digest = verify_archive(archive, job["source_bundle_sha256"], job["git_commit"])
+    verify_extracted(Path("source"))
+    return digest
+
+
 def record_failure(diagnostics, stage, error):
     diagnostics.mkdir(parents=True, exist_ok=True)
     (diagnostics / "failure_stage").write_text(stage + "\n", encoding="utf-8")
@@ -73,6 +82,13 @@ def main():
     diagnostics.mkdir(parents=True, exist_ok=True)
     stage = "initialization"
     try:
+        stage = "source_integrity"
+        source_digest = verify_source_integrity(job)
+        (diagnostics / "source_integrity.json").write_text(json.dumps({
+            "git_commit": job["git_commit"],
+            "source_bundle_sha256": source_digest,
+            "verified": True,
+        }, indent=2, sort_keys=True) + "\n")
         (diagnostics / "environment.json").write_text(json.dumps(environment(), indent=2, sort_keys=True) + "\n")
         stage = "disk_check"
         free_before = shutil.disk_usage(Path.cwd()).free
@@ -105,7 +121,7 @@ def main():
         stage = "publication"
         refresh_bearer(); remote = publish(compact, destination, run=run)
         if remote["sha256"] != local["compact"]["sha256"] or remote["bytes"] != local["compact"]["bytes"]: raise ValueError("remote compact mismatch")
-        receipt = {"run": run, "policy": POLICY, "git_commit": job["git_commit"], "source_bundle_sha256": job["source_bundle_sha256"], "raw": raw_info, "local": local, "published_compact": {"url": destination, **remote}, "stages": stages, "environment": json.loads((diagnostics / "environment.json").read_text()), "free_disk_before": free_before, "free_disk_after_publication": shutil.disk_usage(Path.cwd()).free, "validation": "PASS", "publication": "PASS"}
+        receipt = {"run": run, "policy": POLICY, "git_commit": job["git_commit"], "source_bundle_sha256": source_digest, "raw": raw_info, "local": local, "published_compact": {"url": destination, **remote}, "stages": stages, "environment": json.loads((diagnostics / "environment.json").read_text()), "free_disk_before": free_before, "free_disk_after_publication": shutil.disk_usage(Path.cwd()).free, "validation": "PASS", "publication": "PASS"}
         (diagnostics / "receipt.json").write_text(json.dumps(receipt, indent=2, sort_keys=True) + "\n")
         raw.unlink(); native.unlink()
     except Exception as error:

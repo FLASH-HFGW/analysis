@@ -37,14 +37,14 @@ def build(repo, output):
     try:
         with temporary.open("wb") as stream:
             archive = subprocess.Popen(
-                ["git", "-C", str(repo), "archive", "--format=tar",
-                 "--prefix=source/", commit],
+                ["git", "-C", str(repo), "archive", "--format=tar", commit],
                 stdout=subprocess.PIPE, stderr=subprocess.PIPE)
             compressor = subprocess.run(
                 ["gzip", "-n"], stdin=archive.stdout, stdout=stream,
                 stderr=subprocess.PIPE, check=False)
             archive.stdout.close()
             archive_stderr = archive.stderr.read().decode("utf-8", "replace")
+            archive.stderr.close()
             archive_code = archive.wait()
             if compressor.returncode or archive_code:
                 raise RuntimeError(
