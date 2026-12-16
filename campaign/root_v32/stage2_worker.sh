@@ -36,7 +36,7 @@ do
   [[ -f "$required" ]] || { echo "missing source bundle entry: $required" >&2; exit 1; }
 done
 tar -xzf deps.tar.gz -C deps
-export PYTHONPATH="$PWD/deps:$PWD/source/examples:$PWD/source/campaign/root_v32:$PWD/source/autoreco:$PWD/source:/cvmfs/mazzitel-personalrepo.infn.it/package/python3.9/site-packages:/cvmfs/mazzitel-personalrepo.infn.it/package/midas/python:/cvmfs/mazzitel-personalrepo.infn.it/FLASH/lib/flli"
+export PYTHONPATH="$PWD/source/examples:$PWD/source/campaign/root_v32:$PWD/source/autoreco:$PWD/source:/cvmfs/mazzitel-personalrepo.infn.it/package/python3.9/site-packages:/cvmfs/mazzitel-personalrepo.infn.it/package/midas/python:/cvmfs/mazzitel-personalrepo.infn.it/FLASH/lib/flli"
 if ! command -v gfal-copy >/dev/null 2>&1; then
   source /etc/profile.d/modules.sh
   module use /cvmfs/mazzitel-personalrepo.infn.it/modules/modulefiles/x86_64-el9

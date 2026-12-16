@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""One-run Revision 3 reconstruction, validation and compact publication."""
+"""One-run Revision 5 reconstruction, validation and compact publication."""
 import hashlib
 import importlib
 import json
@@ -13,7 +13,7 @@ import time
 
 from verify_source_bundle import verify_archive, verify_extracted
 
-POLICY = "3.2-production-revision4-adaptive-causal-v1"
+POLICY = "3.2-production-revision5-configurable"
 MODES = ("TM010", "TM011", "TM012")
 ANOMALIES = tuple(f"{m}/Anomalies/{k}" for m in MODES for k in ("episodes", "population"))
 
@@ -123,8 +123,11 @@ def main():
         compact = diagnostics / f"run{run:05d}_iq_v3.2.root"
         config = Path("source/config/root_v32_production.json"); run_config = Path(f"run{run:05d}-config.json")
         data = json.loads(config.read_text(encoding="utf-8")); data["run"] = run
-        if data["output"]["policy"] != POLICY or data["processing"].get("native_anomalies") is not False: raise ValueError("wrong Stage 2 configuration")
+        sys.path.insert(0, str(Path("source/examples")))
+        from root_v32_config import load as load_config
+        if data["output"]["policy"] != POLICY or data.get("schema") != "root-v32-production-5" or data["processing"].get("native_anomalies") is not False: raise ValueError("wrong Revision 5 configuration")
         run_config.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n")
+        load_config(run_config)
         from run3_storage import download_raw
         stage = "raw_download"
         refresh_bearer(); download_raw(raw_info["url"], raw)
@@ -152,7 +155,7 @@ def main():
             published_compact = verify_compact_publication(
                 destination, local["compact"], remote)
             publication = "PASS"
-        receipt = {"run": run, "policy": POLICY, "git_commit": job["git_commit"], "source_bundle_sha256": source_digest, "raw": raw_info, "local": local, "published_compact": published_compact, "stages": stages, "environment": json.loads((diagnostics / "environment.json").read_text()), "free_disk_before": free_before, "free_disk_after_publication": shutil.disk_usage(Path.cwd()).free, "validation": "PASS", "publication_mode": publication_mode, "publication": publication}
+        receipt = {"run": run, "policy": POLICY, "config_sha256": sha256(run_config), "git_commit": job["git_commit"], "source_bundle_sha256": source_digest, "raw": raw_info, "local": local, "published_compact": published_compact, "stages": stages, "environment": json.loads((diagnostics / "environment.json").read_text()), "free_disk_before": free_before, "free_disk_after_publication": shutil.disk_usage(Path.cwd()).free, "validation": "PASS", "publication_mode": publication_mode, "publication": publication}
         (diagnostics / "receipt.json").write_text(json.dumps(receipt, indent=2, sort_keys=True) + "\n")
         raw.unlink(); native.unlink()
     except Exception as error:

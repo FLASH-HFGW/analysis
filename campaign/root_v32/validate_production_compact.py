@@ -9,6 +9,8 @@ import numpy as np
 import uproot
 
 POLICY = "3.2-production-revision4-adaptive-causal-v1"
+POLICY_R5 = "3.2-production-revision5-configurable"
+SCHEMA_R5 = "root-v32-production-5"
 HISTORICAL_POLICY = "3.2-production-revision3-compact-v3-no-native-anomalies"
 STEP = 131072
 NATIVE_ANOMALIES = {
@@ -394,13 +396,57 @@ def expected_output_objects(source_objects, output_objects):
         )
     return required
 
+def validate_revision5(source, output, run):
+    source_objects = set(source.classnames(cycle=False))
+    output_objects = set(output.classnames(cycle=False))
+    omitted = {"BurstV32/tags", "BurstV32/threshold_coincidences",
+               "BurstV32/threshold_clusters", "BurstV32/threshold_parents",
+               "BurstV32/coincidences"}
+    if output_objects & omitted:
+        raise ValueError("Revision 5 derived catalog is present")
+    expected_objects = source_objects - omitted
+    if output_objects != expected_objects:
+        raise ValueError(f"Revision 5 inventory mismatch missing={expected_objects-output_objects} extra={output_objects-expected_objects}")
+    schema = json.loads(str(output["BurstV32/schema"]))
+    if schema.get("version") != POLICY_R5 or schema.get("derived_catalogs") is not False:
+        raise ValueError("Revision 5 schema/policy mismatch")
+    if schema.get("threshold_waveform_requests") is not False:
+        raise ValueError("Revision 5 threshold waveform policy mismatch")
+    policy = json.loads(str(output["BurstV32/policy"]))
+    if policy.get("policy") != POLICY_R5 or policy.get("derived_catalogs") is not None and not str(policy.get("derived_catalogs")).startswith("not retained"):
+        raise ValueError("Revision 5 provenance mismatch")
+    snippet_mapping = snippet_map(source, retain_threshold_waveforms=False)
+    compare_stream(expected(source["BurstV32/threshold"], mappings=(("snippet", snippet_mapping),)), output["BurstV32/threshold"])
+    compare_stream(expected(source["BurstV32/matched"], mappings=(("snippet", snippet_mapping),)), output["BurstV32/matched"])
+    compare_stream(expected_snippets(source, snippet_mapping), output["BurstV32/snippets"])
+    compare_stream(expected_adc(source, snippet_mapping), output["BurstV32/adc"])
+    for name in ("BurstV32/cross_method", "BurstV32/threshold_background", "BurstV32/threshold_aggregate", "BurstV32/coincidence_aggregate"):
+        if name in source_objects:
+            if not same(source[name], output[name]):
+                raise ValueError(f"Revision 5 retained tree differs: {name}")
+    matched_n = output["BurstV32/matched"].num_entries
+    threshold_n = output["BurstV32/threshold"].num_entries
+    if "BurstV32/cross_method" in output_objects:
+        for data in output["BurstV32/cross_method"].iterate(library="np", step_size=STEP):
+            if np.any((data["threshold_candidate"] < 0) | (data["threshold_candidate"] >= threshold_n)):
+                raise ValueError("cross_method threshold reference out of bounds")
+            if np.any((data["matched_candidate"] < 0) | (data["matched_candidate"] >= matched_n)):
+                raise ValueError("cross_method matched reference out of bounds")
+    return {"policy": POLICY_R5, "objects": len(output_objects),
+            "threshold": threshold_n, "matched": matched_n,
+            "snippets": output["BurstV32/snippets"].num_entries,
+            "adc": output["BurstV32/adc"].num_entries,
+            "aggregates": output["BurstV32/threshold_aggregate"].num_entries if "BurstV32/threshold_aggregate" in output_objects else 0}
+
+
 def validate(source_path, output_path, official, run):
     with uproot.open(source_path) as source, uproot.open(output_path) as output:
         source_objects = set(source.classnames(cycle=False))
         output_objects = set(output.classnames(cycle=False))
-        expected_output_objects(source_objects, output_objects)
-
         old_schema = json.loads(str(source["BurstV32/schema"]))
+        if old_schema.get("version") in (POLICY_R5, SCHEMA_R5):
+            return validate_revision5(source, output, run)
+        expected_output_objects(source_objects, output_objects)
         r4 = old_schema.get("version") == "root-v32-production-4"
         keep, episode_map, tag_map, cluster_map, cluster_mask = make_maps(
             source, keep_all_thresholds=r4

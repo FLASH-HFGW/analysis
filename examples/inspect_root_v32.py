@@ -510,7 +510,7 @@ def catalog_summary(root):
     result = {}
     for name in ("BurstV32/threshold", "BurstV32/matched", "BurstV32/tags",
                  "BurstV32/coincidences", "BurstV32/cross_method",
-                 "BurstV32/threshold_background", "BurstV32/3rms_aggregate"):
+                 "BurstV32/threshold_background", "BurstV32/3rms_aggregate", "BurstV32/threshold_aggregate", "BurstV32/coincidence_aggregate"):
         if name not in root:
             continue
         tree = root[name]
@@ -581,6 +581,7 @@ def matched_assessment(root, modes, fs_hz):
             "matched_only_by_available_catalogs": n - len(associated_ids),
             "cross_method_product_rows": int(root["BurstV32/cross_method"].num_entries) if "BurstV32/cross_method" in root else 0,
             "official_coincidence_rows": int(root["BurstV32/coincidences"].num_entries) if "BurstV32/coincidences" in root else 0,
+        "revision5_coincidence_aggregate_rows": int(root["BurstV32/coincidence_aggregate"].num_entries) if "BurstV32/coincidence_aggregate" in root else 0,
         },
         "method_note": "Pairs are derived from retained matched arrivals with a 2 us window; same-snippet threshold associations use stored remapped snippet references. They are not substitutes for absent official coincidence/cross-method trees."
     }

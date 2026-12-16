@@ -8,9 +8,10 @@ import numpy as np
 import uproot
 
 POLICY = "3.2-production-revision4-adaptive-causal-v1"
+POLICY_R5 = "3.2-production-revision5-configurable"
 HISTORICAL_POLICY = "3.2-production-revision3-compact-v3-no-native-anomalies"
 STEP = 131072
-SPECIAL = {"BurstV32/threshold", "BurstV32/tags", "BurstV32/coincidences",
+SPECIAL = {"BurstV32/threshold_aggregate", "BurstV32/coincidence_aggregate", "BurstV32/threshold", "BurstV32/tags", "BurstV32/coincidences",
            "BurstV32/cross_method", "BurstV32/threshold_parents",
            "BurstV32/threshold_coincidences", "BurstV32/threshold_clusters",
            "BurstV32/threshold_background", "BurstV32/schema", "BurstV32/matched", "BurstV32/snippets", "BurstV32/adc"}
@@ -259,6 +260,70 @@ def write_selected_snippets(src, dirs, keep):
     return int(tree.num_entries), int(adc_tree.num_entries)
 
 
+def project_revision5(src, target, classes, schema, run):
+    """Project a native Revision 5 file without materializing derived catalogs."""
+    omitted = {"BurstV32/tags", "BurstV32/threshold_coincidences",
+               "BurstV32/threshold_clusters", "BurstV32/threshold_parents",
+               "BurstV32/coincidences"}
+    with uproot.recreate(target, compression=src.file.compression) as out:
+        dirs = {"": out}
+        for name, kind in sorted(classes.items(), key=lambda item: item[0].count("/")):
+            if kind == "TDirectory" and name != "BurstV32":
+                parent, _, leaf = name.rpartition("/")
+                dirs[name] = dirs[parent].mkdir(leaf)
+        dirs["BurstV32"] = out.mkdir("BurstV32")
+        def new_tree(path, source_tree):
+            parent, _, leaf = path.rpartition("/")
+            return dirs[parent].mktree(leaf, dtypes(source_tree))
+        for name, kind in classes.items():
+            if name in omitted or name in SPECIAL or name in R3_RANDOM or name in NATIVE_ANOMALIES or name == "BurstV32":
+                continue
+            if kind == "TObjString":
+                parent, _, leaf = name.rpartition("/"); dirs[parent][leaf] = str(src[name])
+            elif kind == "TTree":
+                write_copy(src[name], new_tree(name, src[name]))
+        refs = scan_snippet_refs(src, retain_threshold_waveforms=False)
+        threshold_src = src["BurstV32/threshold"]
+        threshold_out = new_tree("BurstV32/threshold", threshold_src)
+        for data in threshold_src.iterate(library="np", step_size=STEP):
+            data = {k: v.copy() for k, v in data.items()}
+            data["snippet"] = remap(data["snippet"], refs["map"])
+            threshold_out.extend(data)
+        matched_src = src["BurstV32/matched"]
+        matched_out = new_tree("BurstV32/matched", matched_src)
+        for data in matched_src.iterate(library="np", step_size=STEP):
+            data = {k: v.copy() for k, v in data.items()}
+            data["snippet"] = remap(data["snippet"], refs["map"])
+            matched_out.extend(data)
+        write_selected_snippets(src, dirs, refs["keep"])
+        for name in ("cross_method", "threshold_background", "threshold_aggregate", "coincidence_aggregate"):
+            path = "BurstV32/" + name
+            if path in classes:
+                write_copy(src[path], new_tree(path, src[path]))
+        random_catalog = src["revision3/random_noise_catalog"].arrays(library="np")
+        timing = src["Timing/digitizer_events"].arrays(library="np")
+        random_keep, _, complete = complete_random_selection(timing, random_catalog, 5_000_000)
+        if int(random_keep.sum()) != sum(complete.values()):
+            raise ValueError("invalid Revision 5 random interval selection")
+        random_adc = src["revision3/random_noise_adc"].arrays(library="np")["value"]
+        random_out = {k: v[random_keep].copy() for k, v in random_catalog.items()}
+        random_out["adc_offset"] = np.arange(int(random_keep.sum()), dtype=np.int64) * 5000
+        write_tree(dirs["revision3"], "random_noise_catalog", random_out)
+        write_array_tree(dirs["revision3"], "random_noise_adc", "value",
+                         select_random_payload(random_catalog, random_adc, random_keep))
+        attrs = json.loads(str(src["revision3/Attributes"]))
+        attrs["random_valid_intervals"] = int(random_keep.sum())
+        attrs["random_partial_intervals_excluded"] = int((~random_keep).sum())
+        dirs["revision3"]["Attributes"] = json.dumps(attrs, sort_keys=True)
+        dirs["BurstV32"]["schema"] = json.dumps(dict(schema, version=POLICY_R5,
+            source_policy=schema.get("version"), derived_catalogs=False,
+            threshold_waveform_requests=False, retention=["matched-only", "catalog-thresholds-5-7-9"]))
+        dirs["BurstV32"]["policy"] = json.dumps({"policy": POLICY_R5, "run": run,
+            "derived_catalogs": "not retained; reconstructable offline from primary catalogs",
+            "threshold_catalogs": [5, 7, 9], "aggregate_thresholds": [3, 5, 7, 9]}, sort_keys=True)
+    return {"policy": POLICY_R5, "source": str(src)}
+
+
 def project(source, target, run):
     if target.exists():
         raise FileExistsError(target)
@@ -269,6 +334,9 @@ def project(source, target, run):
         schema = json.loads(str(src["BurstV32/schema"]))
         fs_hz = float(schema["fs_hz"])
         if not np.isfinite(fs_hz) or fs_hz <= 0: raise ValueError("invalid schema fs_hz")
+        r5 = schema.get("version") == "root-v32-production-5"
+        if r5:
+            return project_revision5(src, target, classes, schema, run)
         r4 = schema.get("version") == "root-v32-production-4"
         output_policy = POLICY if r4 else HISTORICAL_POLICY
         refs = scan_snippet_refs(src, retain_threshold_waveforms=not r4)

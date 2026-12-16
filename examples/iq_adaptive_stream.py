@@ -151,9 +151,10 @@ class AdaptiveStreamer:
         self.training_words = []
         self.training_start = None
         self.training_count = 0
-        self.training_target = max(2 * int(args.welch_nfft), 2 * max(
+        self.processed_samples = 0
+        self.training_target = int(config.get("processing", {}).get("training_samples", max(2 * int(args.welch_nfft), 2 * max(
             int(np.ceil(args.template_decay_multiples * config["matched_filter"]["decay_times_s"][m] * 5_000_000))
-            for m in MODES))
+            for m in MODES))))
         self.filters = {}
         self.detectors = {}
         self.diagnostics = {}
@@ -161,7 +162,12 @@ class AdaptiveStreamer:
         self.recent = [deque() for _ in MODES]
         self.threshold = Rows(self.directory, EPISODE)
         self.matched = Rows(self.directory, MATCHED)
+        threshold_cfg = config.get("threshold", {})
+        self.catalog_thresholds = tuple(threshold_cfg.get("catalog_rms_multiples", (3, 5, 7)))
+        self.aggregate_thresholds = tuple(threshold_cfg.get("aggregate_rms_multiples", self.catalog_thresholds))
+        self.adaptive_noise_rejection_rms = float(threshold_cfg.get("adaptive_noise_rejection_rms", 3))
         self.mode_sinks = [EpisodeRows(self.directory, i) for i in range(3)]
+        self.aggregate_rows = []
         self.raw_requests = 0
         self.policy = "adaptive-causal-v1"
 
@@ -172,7 +178,7 @@ class AdaptiveStreamer:
         self.models = {m: [float(coordinates["modes"][m]["center_digital_IQ_hz"]),
                            float(self.config["matched_filter"]["decay_times_s"][m])] for m in MODES}
         radius = max(int(round(self.config["matched_filter"]["local_max_radius_s"] * self.fs)), 1)
-        self.store = SelectedADCStore(self.directory / "adaptive_adc.bin", holdback=radius + round(self.args.post_us * 1e-6 * self.fs) + 256)
+        self.store = SelectedADCStore(self.directory / "adaptive_adc.bin", holdback=radius + round(self.args.post_us * 1e-6 * self.fs) + 256, ring_limit=int(self.config.get("processing", {}).get("ring_limit_samples", 1 << 20)))
 
     def _voltage(self, words, mode):
         ci, cq = self.pairs[mode]
@@ -189,7 +195,10 @@ class AdaptiveStreamer:
                                   psd_floor_relative_to_median=self.args.psd_floor_relative_to_median,
                                   welch_nfft=self.args.welch_nfft)
             self.filters[mode] = model
-            self.detectors[mode] = Episodes(float(np.sqrt(np.mean(np.abs(centered) ** 2))))
+            self.detectors[mode] = Episodes(
+                float(np.sqrt(np.mean(np.abs(centered) ** 2))),
+                thresholds=self.catalog_thresholds,
+                aggregate_thresholds=self.aggregate_thresholds)
             self.diagnostics[(int(segment), mode)] = (int(start), len(train), model)
             self.stats[mode] = [len(train), float(centered.real.mean()), float(centered.imag.mean()), float(np.sum(np.abs(centered) ** 2))]
         self.training.clear()
@@ -229,7 +238,7 @@ class AdaptiveStreamer:
             amp = np.abs(centered)
             before = len(self.mode_sinks[mi].rows)
             self.detectors[mode].feed(amp, int(start), int(segment))
-            for cut in (3, 5, 7):
+            for cut in self.catalog_thresholds:
                 peaks = []
                 mask = amp > cut * rms
                 edges = np.flatnonzero(np.diff(mask, prepend=False, append=False))
@@ -254,7 +263,7 @@ class AdaptiveStreamer:
                 model._adaptive_emitted = global_start + hi - 1
             model._adaptive_carry = joined[-(model.radius + distance):].copy()
             model._adaptive_start = int(start + len(z) - len(model._adaptive_carry))
-            self._update_state(mode, z, amp <= 3 * rms)
+            self._update_state(mode, z, amp <= self.adaptive_noise_rejection_rms * rms)
         width = round(self.args.coincidence_us * 1e-6 * self.fs)
         for mi, peaks in enumerate(threshold_peaks):
             for peak in peaks:
@@ -270,6 +279,7 @@ class AdaptiveStreamer:
         if self.store is None:
             raise RuntimeError("adaptive streamer was not configured")
         words = np.asarray(channels[:6], dtype=np.int16)
+        self.processed_samples += int(words.shape[1])
         self.store.feed(segment, start, words)
         z = {m: self._voltage(words, m) for m in MODES}
         if not self.filters:
@@ -302,6 +312,8 @@ class AdaptiveStreamer:
                 sink.append(row)
             for row in sink.rows:
                 self.threshold.append(tuple(row))
+            live_time = max(float(self.processed_samples) / self.fs, 0.0)
+            self.aggregate_rows.extend(detector.aggregate_rows(mode, live_time))
         self.store.flush(force=True)
         self.threshold.flush(); self.matched.flush()
         return self.threshold, self.matched, self.diagnostics, self.store, self.scale

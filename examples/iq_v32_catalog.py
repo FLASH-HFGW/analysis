@@ -147,6 +147,56 @@ def association(directory, episodes, matched, bounds, fs, width):
     return tags, rows, background, cross
 
 
+def direct_cross_method(directory, episodes, matched, width):
+    """Return direct references between retained primary catalogs only."""
+    threshold = episodes.array()
+    hits = matched.array()
+    rows = Rows(directory, [(name, "<i8") for name in
+                            ("segment", "mode", "threshold_candidate",
+                             "matched_candidate", "lag_samples")])
+    for mode in range(3):
+        for segment in np.unique(threshold["segment"]):
+            tmask = (threshold["mode"] == mode) & (threshold["segment"] == segment)
+            mmask = (hits["mode"] == mode) & (hits["segment"] == segment)
+            tids = np.flatnonzero(tmask)
+            mids = np.flatnonzero(mmask)
+            if not len(tids) or not len(mids):
+                continue
+            order = mids[np.argsort(hits["peak"][mids], kind="stable")]
+            times = hits["peak"][order]
+            for tid in tids:
+                lo = np.searchsorted(times, threshold["peak"][tid] - width)
+                hi = np.searchsorted(times, threshold["peak"][tid] + width, side="right")
+                rows.extend((int(segment), mode, int(tid), int(order[j]),
+                             int(hits["peak"][order[j]] - threshold["peak"][tid]))
+                            for j in range(lo, hi))
+    return rows
+
+
+def primary_coincidence_aggregate(episodes, matched, fs, windows_us):
+    """Count primary-catalog coincidences without retaining pair records."""
+    threshold = episodes.array(); hits = matched.array(); rows = []
+    sources = (("threshold", threshold), ("matched", hits))
+    for left_name, left in sources:
+        for right_name, right in sources:
+            if left_name > right_name:
+                continue
+            for window_us in windows_us:
+                width = round(float(window_us) * 1e-6 * fs)
+                for a in range(3):
+                    for b in range(a + 1, 3):
+                        count = 0
+                        for segment in np.intersect1d(np.unique(left["segment"]), np.unique(right["segment"])):
+                            la = np.flatnonzero((left["mode"] == a) & (left["segment"] == segment))
+                            rb = np.flatnonzero((right["mode"] == b) & (right["segment"] == segment))
+                            if len(la) and len(rb):
+                                times = np.sort(right["peak"][rb])
+                                count += int(sum(np.searchsorted(times, left["peak"][i] + width, side="right") - np.searchsorted(times, left["peak"][i] - width) for i in la))
+                        rows.append((a, b, float(window_us), 0 if left_name == "threshold" else 1,
+                                     0 if right_name == "threshold" else 1, count))
+    return rows
+
+
 def threshold_association(directory, episodes, bounds, fs, primary_us=2):
     array = episodes.array()
     parents = np.arange(len(array), dtype=np.int64)

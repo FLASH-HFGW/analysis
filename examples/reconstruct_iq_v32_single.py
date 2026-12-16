@@ -22,7 +22,7 @@ from iq_candidate_spool import CandidateSpool
 from iq_midas_aux import Archive, CapturingReader
 from iq_noise_warm import chain_state, discover_predecessor, load_predecessor, record
 from iq_root import assert_equal_datasets, convert, load_root, validate_roundtrip
-from iq_v32_catalog import association, retained_intervals, threshold_association
+from iq_v32_catalog import (association, direct_cross_method, primary_coincidence_aggregate, retained_intervals, threshold_association)
 from iq_adaptive_stream import AdaptiveStreamer
 from root_v32_config import load as load_config, resolved as resolve_config, POLICY
 from root_v32_revision3 import Revision3Accumulator
@@ -179,7 +179,7 @@ def certified_baseline(source, hdf, args, reference, models, profile, spool, inh
 def baseline(source, path, args, callback, reference, *, on_adc_config=None):
     options = Namespace(source=source, output=path, split_pairs=args.split_pairs,
                         product="compact", bin_hz=args.revision3_bin_hz, max_psd=False, band=[],
-                        band_product="psd", compression=None, thresholds=[3., 5., 7.],
+                        band_product="psd", compression=None, thresholds=list(getattr(args, "aggregate_thresholds", (3, 5, 7))),
                         max_events=args.max_events, software_commit=args.software_commit,
                         archive_midas_aux=args.max_events is None, workers=1, revision3=True, revision4=getattr(args, "revision4", False))
     with h5py.File(path, "w") as out:
@@ -366,7 +366,12 @@ def main():
     if not np.isfinite(args.scratch_limit_gib) or args.scratch_limit_gib <= 0:
         parser.error("config processing.max_scratch_gib or explicit scratch limit must be positive and finite")
     args.revision3 = True
-    args.revision4 = config["schema"] == "root-v32-production-4"
+    args.revision4 = config["schema"] in ("root-v32-production-4", "root-v32-production-5")
+    args.revision5 = config["schema"] == "root-v32-production-5"
+    args.catalog_thresholds = tuple(config["threshold"].get("catalog_rms_multiples", (3, 5, 7)))
+    args.aggregate_thresholds = tuple(config["threshold"].get("aggregate_rms_multiples", args.catalog_thresholds))
+    args.adaptive_noise_rejection_rms = config["threshold"].get("adaptive_noise_rejection_rms", 3)
+    args.training_samples = int(config["processing"].get("training_samples", 0))
     args.adaptive_streaming = bool(config["processing"].get("adaptive_streaming", False))
     args.native_anomalies = bool(config["processing"].get("native_anomalies", True))
     args.template_decay_multiples = config["matched_filter"]["template_decay_multiples"]
@@ -440,6 +445,7 @@ def main():
                             threshold, matched, diagnostic, adaptive_store, adaptive_scale = adaptive.finish()
                             with h5py.File(hdf, "a") as accumulated:
                                 adaptive_accumulator.finish(accumulated, threshold, matched)
+                            args.aggregate_rows = adaptive.aggregate_rows
                             adaptive_catalog = (threshold, matched, diagnostic, adaptive_scale)
                         else:
                             adc = DeferredADC(temp/"deferred.zst", int(args.scratch_limit_gib*2**30), args.deferred_codec)
@@ -517,8 +523,15 @@ def main():
                     bounds = segment_bounds(timing)
                     phase = time.perf_counter()
                     record_worker_phase("catalog-association")
-                    tags, coinc, bg, cross = association(temp, threshold, matched, bounds, fs, round(args.coincidence_us * 1e-6 * fs))
-                    tiers = threshold_association(temp, threshold, bounds, fs)
+                    if args.revision5:
+                        # Revision 5 does not materialize redundant threshold-derived catalogs.
+                        tags, coinc, bg, cross, tiers = [], [], [], [], None
+                        cross = direct_cross_method(temp, threshold, matched, round(args.coincidence_us * 1e-6 * fs))
+                        args.coincidence_aggregate = primary_coincidence_aggregate(
+                            threshold, matched, fs, config["coincidences"]["windows_us"])
+                    else:
+                        tags, coinc, bg, cross = association(temp, threshold, matched, bounds, fs, round(args.coincidence_us * 1e-6 * fs))
+                        tiers = threshold_association(temp, threshold, bounds, fs)
                     profile["coincidence_s"] = time.perf_counter()-phase
                     phase = time.perf_counter()
                     interval_retention = ("matched",) if args.revision4 else args.retain

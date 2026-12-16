@@ -329,17 +329,26 @@ def write_extension(path, source, timing, meta, scale, models, args, catalogs, p
         profile["serialization_s"] += time.perf_counter()-started
         return tree.num_entries
 
+    r5 = bool(getattr(args, "revision5", False))
     tables = [
         ("threshold", with_refs(threshold, refs[0]),
          "segment mode rms_multiple start stop peak peak_v snippet", 6, 1),
         ("matched", with_refs(matched, refs[1]),
          "segment mode arrival snr amplitude_real_v amplitude_imag_v phase_rad neighbor_residual snippet", 3, 5),
-        ("tags", tags, "segment mode sample method candidate", 5, 0),
-        ("coincidences", coinc, "segment first second third span", 5, 0),
-        ("cross_method", cross, "segment mode threshold_tag matched_tag lag_samples", 5, 0),
-        ("accidentals", background, "segment trial multiplicity method count", 5, 0),
+        ("cross_method", cross, ("segment mode threshold_candidate matched_candidate lag_samples"
+                                  if r5 else "segment mode threshold_tag matched_tag lag_samples"), 5, 0),
         ("snippets", interval_rows(), "segment start stop adc_offset", 4, 0),
     ]
+    if not r5:
+        tables[2:2] = [("tags", tags, "segment mode sample method candidate", 5, 0),
+                       ("coincidences", coinc, "segment first second third span", 5, 0),
+                       ("accidentals", background, "segment trial multiplicity method count", 5, 0)]
+    else:
+        aggregate_rows = getattr(args, "aggregate_rows", ())
+        tables.insert(2, ("threshold_aggregate", aggregate_rows,
+                          "mode rms_multiple episodes above_samples duration_samples peak_sum_v peak_max_v live_time_s", 5, 3))
+        tables.insert(3, ("coincidence_aggregate", getattr(args, "coincidence_aggregate", ()),
+                          "mode_a mode_b window_us left_method right_method count", 2, 1))
     counts = {}
     with uproot.update(path) as file:
         file.file.compression = uproot.ZSTD(4)
@@ -405,9 +414,9 @@ def write_extension(path, source, timing, meta, scale, models, args, catalogs, p
                     storage_dtype=args.resolved_config["spectra"]["storage_dtype"])),
             raw_adler32=args.raw_adler32, trigger=args.trigger, dead_us=args.dead_us,
             pre_us=args.pre_us, post_us=args.post_us, coincidence_us=args.coincidence_us,
-            retention=( ["matched", "matched-only-waveforms", "threshold-catalogs-all"]
-                        if r4 else list(getattr(args, "retain", RETENTION))),
-            threshold_waveform_requests=(False if r4 else True), missing_snippet=NO_SNIPPET,
+            retention=(["matched", "matched-only-waveforms", "threshold-catalogs-all"]
+                       if r4 else list(getattr(args, "retain", RETENTION))),
+            threshold_waveform_requests=False if r4 else True, missing_snippet=NO_SNIPPET,
             waveform_source=("adaptive retained-interval store" if getattr(args, "adaptive_streaming", False)
                              else "candidate-adjacent decoded spool" if isinstance(spool, CandidateSpool)
                              else "decoded scratch spool" if spool is not None else "MIDAS replay"),
