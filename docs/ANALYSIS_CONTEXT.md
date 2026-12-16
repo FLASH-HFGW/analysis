@@ -84,6 +84,9 @@
 ## Open issues and immediate next actions
 
 - No full adaptive-causal-v1 reconstruction has completed successfully; no production ROOT, validator PASS, or GPFS result exists for Runs 06753/06890.
+- Pilot evidence: HTCondor 11906.0 (Run 06753) and 11907.0 (Run 06890) passed source integrity, RAW download and RAW identity checks, then failed in native reconstruction with `ValueError: adaptive snippet interval fell outside bounded ADC ring` after 4.30 s and 5.53 s; peak RSS was approximately 334 MiB.
+- Root cause and correction: `SelectedADCStore.feed()` truncated the ring without advancing `ring_start`, violating `ring_start + ring.shape[1] == end`. The corrected implementation flushes pending requests before truncation, rejects any request that would be evicted, and recomputes `ring_start` from the retained ring end.
+- Focused ring verification passed: exact six-channel `int16` identity across multiple rollovers and adjacent-block snippets, invariant checks, and explicit pending-coverage failure behavior. Callback blocks remain event-sized and are handled without changing ring capacity or scientific retention.
 - The current Stage 2 worker automatically publishes a validated compact ROOT to its canonical destination. This behavior is unchanged but requires operational review before resubmission.
 - The worker now also supports an explicit manifest-only mode, `publication_mode: "validation_only"`: it runs reconstruction, projection and validation, skips GFAL publication, records validation PASS/publication NOT_REQUESTED, retains the compact ROOT for HTCondor transfer, and removes RAW/native intermediates after receipt creation. Production publication remains unchanged.
 - Prepare a new bundle only from a clean detached worktree at the exact committed Git snapshot below; do not reuse the pre-fix bundle.

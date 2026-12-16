@@ -14,6 +14,37 @@ from types import SimpleNamespace
 
 
 class AdaptiveStreamTest(unittest.TestCase):
+    def test_selected_store_rollover_preserves_exact_intervals_and_invariant(self):
+        # Three pending requests exercise a rollover, adjacent-block spans, and
+        # a request that remains pending until the next contiguous block.
+        with tempfile.TemporaryDirectory() as d:
+            store = SelectedADCStore(Path(d) / "adc.bin", holdback=128, ring_limit=4096)
+            reference = (np.arange(6 * 8192, dtype=np.int64).reshape(6, 8192) * 3
+                         + np.arange(6, dtype=np.int64)[:, None] * 10000 - 15000).astype(np.int16)
+            store.feed(0, 0, reference[:, :2048])
+            store.request(0, 1900, 2300)
+            store.feed(0, 2048, reference[:, 2048:4096])
+            store.request(0, 4050, 4300)
+            store.request(0, 6000, 6300)
+            store.feed(0, 4096, reference[:, 4096:6144])
+            self.assertEqual(store.ring_start + store.ring.shape[1], store.end)
+            store.feed(0, 6144, reference[:, 6144:8192])
+            self.assertEqual(store.ring_start + store.ring.shape[1], store.end)
+            got = list(store.fetch([(0, 1900, 2300), (0, 4050, 4300), (0, 6000, 6300)]))
+            for actual, (_, lo, hi) in zip(got, ((0, 1900, 2300), (0, 4050, 4300), (0, 6000, 6300))):
+                np.testing.assert_array_equal(actual, reference[:, lo:hi])
+            store.close()
+
+    def test_selected_store_rejects_pending_interval_before_eviction(self):
+        with tempfile.TemporaryDirectory() as d:
+            store = SelectedADCStore(Path(d) / "adc.bin", holdback=1, ring_limit=4096)
+            words = np.arange(6 * 8192, dtype=np.int16).reshape(6, 8192)
+            store.feed(0, 0, words[:, :4096])
+            store.request(0, 100, 9000)
+            with self.assertRaisesRegex(ValueError, "would be evicted"):
+                store.feed(0, 4096, words[:, 4096:8192])
+            store.close()
+
     def test_selected_store_exact_six_channel_interval(self):
         with tempfile.TemporaryDirectory() as d:
             store = SelectedADCStore(Path(d) / "adc.bin", holdback=4, ring_limit=32)

@@ -46,10 +46,20 @@ class SelectedADCStore:
             self.flush(force=True)
             self.ring = np.empty((6, 0), dtype=np.int16)
         joined = np.concatenate((self.ring, words), axis=1)
-        self.ring_start = int(start) - (joined.shape[1] - words.shape[1])
-        self.ring = joined[:, -self.ring_limit:]
+        joined_start = int(start) - (joined.shape[1] - words.shape[1])
+        self.ring_start = joined_start
+        self.ring = joined
         self.end = int(start + words.shape[1])
+        # Flush while the complete newly joined block is still available.
+        # A pending interval must never be evicted before it is written.
         self.flush(force=False)
+        trim_start = self.end - min(self.ring_limit, self.ring.shape[1])
+        for seg, lo, hi in self.requests:
+            if seg == self.segment and lo < trim_start:
+                raise ValueError("adaptive snippet interval would be evicted from bounded ADC ring")
+        if self.ring.shape[1] > self.ring_limit:
+            self.ring = self.ring[:, -self.ring_limit:]
+            self.ring_start = self.end - self.ring.shape[1]
 
     def request(self, segment, start, stop):
         if stop <= start:
