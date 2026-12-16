@@ -389,3 +389,38 @@ association/export, and records temporal candidates separately from verified
 operational applicability. Logbook failures are non-fatal. The 207 complete
 sessions remain unprocessed pending explicit authorization for the fitting
 backlog.
+
+## Targeted CVMFS numerical-equivalence checkpoint — 16 December 2026
+
+Using the development CVMFS environment and the existing `vna_fit.fit_paths`
+implementation, the three authorized archived Phase C witness records were
+recomputed for a scalar comparison only. No comparison files were written and
+no historical products were changed.
+
+| Record | Mode and archived classification | f0 difference | QL relative difference | chi2/ndof | Computed classification |
+| --- | --- | ---: | ---: | --- | --- |
+| `3e3199895a8f9970` | TM010, questionable | 0 Hz | 0% | 4.132966376656512 | questionable |
+| `b1bff66906574ead` | TM011, validated | 0 Hz | 0% | 0.7008195866848098 | validated |
+| `d82170dc08985170` | TM012, validated | 0 Hz | 0% | 0.4858821066384934 | validated |
+
+The archived and computed values were: f0 = 8746926072.9805775 Hz and
+QL = 22148.353574286753 for TM010; f0 = 8789707129.6654701 Hz and
+QL = 22572.281848328341 for TM011; and f0 = 8848281328.1740208 Hz and
+QL = 10588.086115956581 for TM012. Q0, beta1 and beta2 were explicitly not
+included in this reported comparison. Covariance matrices, residual arrays,
+optimizer trials and floating-point equality tests were also excluded.
+
+The operational commands, using the configured default paths, are:
+
+```bash
+source reporting/vna_environment.sh development
+python3 reporting/vna_update.py update --dry-run
+python3 reporting/vna_update.py update
+python3 reporting/vna_update.py status
+python3 reporting/vna_update.py export
+```
+
+The previously executed actual-directory dry-run reported 185 already
+processed calibrations, 207 new complete sessions, 40 pending measurements and
+no modified known inputs. It performed no fits. The live `update` command and
+cron activation remain intentionally unexecuted.
