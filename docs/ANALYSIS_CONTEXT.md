@@ -3,7 +3,7 @@
 **Updated:** 2026-12-16 (Europe/Rome)
 **Repository:** `/home/mazzitel/HFGW/analysis-v32`
 **Branch:** `experimental/root-v32`
-**Baseline HEAD:** `2d0afb32884ae71559ecc5ad0e2307456cdc5133`
+**Current committed snapshot:** `1d55e5b36ac2f9d4bc1178ee9b8cc348f856a569`
 
 This is the concise operational checkpoint. The complete prior chronology is preserved in [ROOT_V32_HISTORY.md](development/ROOT_V32_HISTORY.md). The authoritative Revision 4 specification is [FLASH_ROOT_v3.2_proposta_rev4.md](FLASH_ROOT_v3.2_proposta_rev4.md); Revision 3 remains historical reference at [FLASH_ROOT_v3.2_proposta_rev3.md](FLASH_ROOT_v3.2_proposta_rev3.md). Later approved decisions supersede contradictory historical instructions.
 
@@ -61,13 +61,13 @@ Result: **23 tests OK, 1 skipped** (the worker `/usr/bin/time`-dependent case is
 
 Authorized historical jobs 11579.0 (Run 06753) and 11580.0 (Run 06890) failed during native reconstruction and must not be resubmitted by this task. No current jobs are authorized.
 
-Git commit identity and source-bundle SHA-256 are separate fields. The baseline software commit is `2d0afb32884ae71559ecc5ad0e2307456cdc5133`; the next source bundle must be generated from the final committed Revision 4 snapshot using the clean detached-worktree procedure in the historical record. Never package modified/untracked source under an existing commit identifier.
+Git commit identity and source-bundle SHA-256 are separate fields. The Revision 4 software commit is `1d55e5b36ac2f9d4bc1178ee9b8cc348f856a569`; the next source bundle must be generated from this committed Revision 4 snapshot using the clean detached-worktree procedure in the historical record. Never package modified/untracked source under an existing commit identifier.
 
 ## Open issues and next actions
 
 1. Complete a true end-to-end synthetic MIDAS test through the production entry point, including nonzero threshold catalogs, matched boundary signals, PPS/timing, ROOT inventory, one-pass counting and mocked publication collision/failure paths.
 2. Add/verify R4-specific projector/validator fixtures against a complete synthetic ROOT, including all 3/5/7 catalogs and matched-only ADC references.
-3. Run syntax, focused and full relevant tests; review the complete diff and stage only source/config/test/docs files.
-4. Commit and push the verified snapshot. Only after explicit separate authorization should a new source bundle be built and a real pilot submitted.
+3. Keep the pushed snapshot as the sole packaging source; build the next bundle only from a clean detached worktree at this commit.
+4. Only after explicit separate authorization should a real pilot be submitted.
 
-No real RAW, HTCondor, GPFS, ROOT-file modification, deletion, commit or push has been performed for Revision 4 yet. Existing diagnostic and staging directories remain preserved and untracked.
+No real RAW, HTCondor, GPFS or ROOT-file modification has been performed for Revision 4. The verified implementation is committed as `1d55e5b36ac2f9d4bc1178ee9b8cc348f856a569` and pushed to `origin/experimental/root-v32`. Existing diagnostic and staging directories remain preserved and untracked.
