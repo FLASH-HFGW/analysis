@@ -424,3 +424,19 @@ The previously executed actual-directory dry-run reported 185 already
 processed calibrations, 207 new complete sessions, 40 pending measurements and
 no modified known inputs. It performed no fits. The live `update` command and
 cron activation remain intentionally unexecuted.
+
+
+## MariaDB publication and Grafana checkpoint - 16 December 2026
+
+A separate read-only publication layer is implemented in reporting/vna_publish.py.
+It reads one SQLite snapshot and transactionally replaces four InnoDB products in
+flash_vna, preserving scientific parameters, UTC timestamps, ambiguity flags,
+errors, pending records, and association evidence. The launcher sources
+development CVMFS, keeps its lock and UTC logs under the operational directory,
+and uses an on-demand verified SSH tunnel through ~/.ssh/flash_psge.
+
+The dashboard reporting/grafana/vna_dashboard.json is UTC, point-based,
+completed-session-only, and defaults to 30 days. Counters and anomaly/pending
+tables are database-wide; associations are temporal evidence, not verified
+operational applicability. No MariaDB connection, dashboard deployment, SSH
+connection, or publication cron activation has been performed.

@@ -7,6 +7,8 @@ its reproducible software and VNA-specific historical products.
 - [Copy-and-paste tutorial](docs/VNA_TUTORIAL.md)
 - [Standalone single-session fitter](reporting/vna_fit.py)
 - [Incremental updater](reporting/vna_update.py) and [cron launcher](reporting/vna_update.sh)
+- [MariaDB publisher and tunnel launcher](docs/VNA_PUBLICATION.md)
+- [Grafana dashboard](reporting/grafana/vna_dashboard.json)
 - [Phase B software](reporting/vna_phase_b/README.md)
 - [Phase C software](reporting/vna_phase_c/README.md)
 - [Historical presentation and products](reporting/vna_calibration_20261125/README.md)

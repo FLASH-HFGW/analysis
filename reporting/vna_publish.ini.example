@@ -1,0 +1,21 @@
+[sqlite]
+database = /home/mazzitel/HFGW/analysis-work/vna-operational/vna.sqlite3
+
+[mariadb]
+host = 127.0.0.1
+port = 13306
+user = vna_publisher
+password_file = /home/mazzitel/.config/flash-vna/mariadb-password
+database = flash_vna
+connect_timeout = 10
+read_timeout = 30
+write_timeout = 30
+lock_wait_timeout = 30
+
+[ssh]
+alias = flash01
+identity_file = ~/.ssh/flash_psge
+local_host = 127.0.0.1
+local_port = 13306
+remote_mariadb_host = 127.0.0.1
+remote_mariadb_port = 3306

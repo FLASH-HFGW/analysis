@@ -1,0 +1,961 @@
+{
+  "id": null,
+  "uid": "flash-vna-calibration-monitor",
+  "title": "FLASH — VNA Calibration Monitor",
+  "description": "UTC dashboard. Time-series panels follow the dashboard time range and selected mode/classification. Summary counters, anomaly tables, pending measurements, and run lookup represent the entire publication database unless their query says otherwise.",
+  "timezone": "UTC",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "5m",
+  "time": {
+    "from": "now-30d",
+    "to": "now"
+  },
+  "templating": {
+    "list": [
+      {
+        "name": "mode",
+        "label": "Cavity mode",
+        "type": "query",
+        "datasource": {
+          "type": "mysql",
+          "uid": "${MYSQL_DATASOURCE_UID}"
+        },
+        "query": "SELECT DISTINCT mode FROM chronological_calibrations ORDER BY mode",
+        "definition": "SELECT DISTINCT mode FROM chronological_calibrations ORDER BY mode",
+        "multi": true,
+        "includeAll": true,
+        "refresh": 1
+      },
+      {
+        "name": "fit_status",
+        "label": "Fit classification",
+        "type": "query",
+        "datasource": {
+          "type": "mysql",
+          "uid": "${MYSQL_DATASOURCE_UID}"
+        },
+        "query": "SELECT DISTINCT fit_status FROM chronological_calibrations WHERE fit_status IS NOT NULL ORDER BY fit_status",
+        "definition": "SELECT DISTINCT fit_status FROM chronological_calibrations WHERE fit_status IS NOT NULL ORDER BY fit_status",
+        "multi": true,
+        "includeAll": true,
+        "refresh": 1
+      },
+      {
+        "name": "run",
+        "label": "Run number",
+        "type": "query",
+        "datasource": {
+          "type": "mysql",
+          "uid": "${MYSQL_DATASOURCE_UID}"
+        },
+        "query": "SELECT DISTINCT run FROM run_calibrations ORDER BY run DESC",
+        "definition": "SELECT DISTINCT run FROM run_calibrations ORDER BY run DESC",
+        "multi": false,
+        "includeAll": false,
+        "refresh": 1
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "Validated sessions (entire database)",
+      "description": "Database-wide counter; not affected by the dashboard time range or variables.",
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 0,
+        "y": 0
+      },
+      "datasource": {
+        "type": "mysql",
+        "uid": "${MYSQL_DATASOURCE_UID}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "rawSql": "SELECT COUNT(*) AS value FROM chronological_calibrations WHERE state = 'completed' AND fit_status = 'validated'",
+          "format": "table"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Questionable sessions (entire database)",
+      "description": "Database-wide counter; not affected by the dashboard time range or variables.",
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 6,
+        "y": 0
+      },
+      "datasource": {
+        "type": "mysql",
+        "uid": "${MYSQL_DATASOURCE_UID}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "rawSql": "SELECT COUNT(*) AS value FROM chronological_calibrations WHERE state = 'completed' AND fit_status = 'questionable'",
+          "format": "table"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "Failed sessions (entire database)",
+      "description": "Database-wide counter; not affected by the dashboard time range or variables.",
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 12,
+        "y": 0
+      },
+      "datasource": {
+        "type": "mysql",
+        "uid": "${MYSQL_DATASOURCE_UID}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "rawSql": "SELECT COUNT(*) AS value FROM chronological_calibrations WHERE state = 'failed' OR fit_status = 'failed'",
+          "format": "table"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "Pending measurements (entire database)",
+      "description": "Database-wide counter; not affected by the dashboard time range or variables.",
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 18,
+        "y": 0
+      },
+      "datasource": {
+        "type": "mysql",
+        "uid": "${MYSQL_DATASOURCE_UID}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "rawSql": "SELECT COUNT(*) AS value FROM pending_measurements",
+          "format": "table"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "Resonance frequency f0",
+      "description": "Completed sessions only. Individual measurements, UTC time range, and selected modes/classifications; no smoothing or aggregation.",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 4
+      },
+      "datasource": {
+        "type": "mysql",
+        "uid": "${MYSQL_DATASOURCE_UID}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "rawSql": "SELECT completion_utc AS time, f0_hz / 1000000000 AS value, mode AS metric FROM chronological_calibrations WHERE state = 'completed' AND completion_utc IS NOT NULL AND f0_hz IS NOT NULL AND $__timeFilter(completion_utc) AND mode IN (${mode:sqlstring}) AND fit_status IN (${fit_status:sqlstring}) ORDER BY completion_utc",
+          "format": "time_series"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "GHz",
+          "custom": {
+            "drawStyle": "points",
+            "lineWidth": 0,
+            "pointSize": 5,
+            "showPoints": "always",
+            "spanNulls": false
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^TM010$/"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "blue",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^TM011$/"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "orange",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^TM012$/"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "green",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "Loaded quality factor QL",
+      "description": "Completed sessions only; individual measurements with visible points.",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 4
+      },
+      "datasource": {
+        "type": "mysql",
+        "uid": "${MYSQL_DATASOURCE_UID}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "rawSql": "SELECT completion_utc AS time, loaded_q AS value, mode AS metric FROM chronological_calibrations WHERE state = 'completed' AND completion_utc IS NOT NULL AND loaded_q IS NOT NULL AND $__timeFilter(completion_utc) AND mode IN (${mode:sqlstring}) AND fit_status IN (${fit_status:sqlstring}) ORDER BY completion_utc",
+          "format": "time_series"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "drawStyle": "points",
+            "lineWidth": 0,
+            "pointSize": 5,
+            "showPoints": "always",
+            "spanNulls": false
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^TM010$/"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "blue",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^TM011$/"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "orange",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^TM012$/"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "green",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 7,
+      "type": "timeseries",
+      "title": "Intrinsic quality factor Q0",
+      "description": "Q0 is gauge-dependent under the exact scale symmetry and the fixed beta1 convention; it is not an independent absolute measurement.",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 12
+      },
+      "datasource": {
+        "type": "mysql",
+        "uid": "${MYSQL_DATASOURCE_UID}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "rawSql": "SELECT completion_utc AS time, q0 AS value, mode AS metric FROM chronological_calibrations WHERE state = 'completed' AND completion_utc IS NOT NULL AND q0 IS NOT NULL AND $__timeFilter(completion_utc) AND mode IN (${mode:sqlstring}) AND fit_status IN (${fit_status:sqlstring}) ORDER BY completion_utc",
+          "format": "time_series"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "drawStyle": "points",
+            "lineWidth": 0,
+            "pointSize": 5,
+            "showPoints": "always",
+            "spanNulls": false
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^TM010$/"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "blue",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^TM011$/"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "orange",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^TM012$/"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "green",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 8,
+      "type": "timeseries",
+      "title": "Coupling coefficient beta1",
+      "description": "beta1 is gauge-dependent under the exact scale symmetry and is fixed by the mode-specific fitting convention; it is not an independent absolute measurement.",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 12
+      },
+      "datasource": {
+        "type": "mysql",
+        "uid": "${MYSQL_DATASOURCE_UID}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "rawSql": "SELECT completion_utc AS time, beta1 AS value, mode AS metric FROM chronological_calibrations WHERE state = 'completed' AND completion_utc IS NOT NULL AND beta1 IS NOT NULL AND $__timeFilter(completion_utc) AND mode IN (${mode:sqlstring}) AND fit_status IN (${fit_status:sqlstring}) ORDER BY completion_utc",
+          "format": "time_series"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "drawStyle": "points",
+            "lineWidth": 0,
+            "pointSize": 5,
+            "showPoints": "always",
+            "spanNulls": false
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^TM010$/"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "blue",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^TM011$/"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "orange",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^TM012$/"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "green",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 9,
+      "type": "timeseries",
+      "title": "Coupling coefficient beta2",
+      "description": "beta2 is gauge-dependent under the exact scale symmetry and the fixed mode-specific beta1 convention; it is not an independent absolute measurement.",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 20
+      },
+      "datasource": {
+        "type": "mysql",
+        "uid": "${MYSQL_DATASOURCE_UID}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "rawSql": "SELECT completion_utc AS time, beta2 AS value, mode AS metric FROM chronological_calibrations WHERE state = 'completed' AND completion_utc IS NOT NULL AND beta2 IS NOT NULL AND $__timeFilter(completion_utc) AND mode IN (${mode:sqlstring}) AND fit_status IN (${fit_status:sqlstring}) ORDER BY completion_utc",
+          "format": "time_series"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "drawStyle": "points",
+            "lineWidth": 0,
+            "pointSize": 5,
+            "showPoints": "always",
+            "spanNulls": false
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^TM010$/"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "blue",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^TM011$/"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "orange",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^TM012$/"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "green",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 10,
+      "type": "timeseries",
+      "title": "Reflection parameter q22",
+      "description": "Completed sessions only; q22 is the reflection/asymmetry coordinate, not a time constant.",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 20
+      },
+      "datasource": {
+        "type": "mysql",
+        "uid": "${MYSQL_DATASOURCE_UID}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "rawSql": "SELECT completion_utc AS time, q22 AS value, mode AS metric FROM chronological_calibrations WHERE state = 'completed' AND completion_utc IS NOT NULL AND q22 IS NOT NULL AND $__timeFilter(completion_utc) AND mode IN (${mode:sqlstring}) AND fit_status IN (${fit_status:sqlstring}) ORDER BY completion_utc",
+          "format": "time_series"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "drawStyle": "points",
+            "lineWidth": 0,
+            "pointSize": 5,
+            "showPoints": "always",
+            "spanNulls": false
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^TM010$/"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "blue",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^TM011$/"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "orange",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^TM012$/"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "green",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 11,
+      "type": "timeseries",
+      "title": "chi2/ndof",
+      "description": "Completed sessions only; individual diagnostic values.",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 28
+      },
+      "datasource": {
+        "type": "mysql",
+        "uid": "${MYSQL_DATASOURCE_UID}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "rawSql": "SELECT completion_utc AS time, chi2_ndof AS value, mode AS metric FROM chronological_calibrations WHERE state = 'completed' AND completion_utc IS NOT NULL AND chi2_ndof IS NOT NULL AND $__timeFilter(completion_utc) AND mode IN (${mode:sqlstring}) AND fit_status IN (${fit_status:sqlstring}) ORDER BY completion_utc",
+          "format": "time_series"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "drawStyle": "points",
+            "lineWidth": 0,
+            "pointSize": 5,
+            "showPoints": "always",
+            "spanNulls": false
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^TM010$/"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "blue",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^TM011$/"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "orange",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^TM012$/"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "green",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 12,
+      "type": "timeseries",
+      "title": "Resonance linewidth",
+      "description": "Computed as f0 / QL; completed sessions only, no smoothing or aggregation.",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 28
+      },
+      "datasource": {
+        "type": "mysql",
+        "uid": "${MYSQL_DATASOURCE_UID}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "rawSql": "SELECT completion_utc AS time, (f0_hz / loaded_q) AS value, mode AS metric FROM chronological_calibrations WHERE state = 'completed' AND completion_utc IS NOT NULL AND f0_hz IS NOT NULL AND loaded_q > 0 AND $__timeFilter(completion_utc) AND mode IN (${mode:sqlstring}) AND fit_status IN (${fit_status:sqlstring}) ORDER BY completion_utc",
+          "format": "time_series"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "Hz",
+          "custom": {
+            "drawStyle": "points",
+            "lineWidth": 0,
+            "pointSize": 5,
+            "showPoints": "always",
+            "spanNulls": false
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^TM010$/"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "blue",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^TM011$/"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "orange",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^TM012$/"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "green",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 13,
+      "type": "timeseries",
+      "title": "Amplitude decay time",
+      "description": "Computed with the existing formula 2 QL / (2 pi f0); completed sessions only.",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 36
+      },
+      "datasource": {
+        "type": "mysql",
+        "uid": "${MYSQL_DATASOURCE_UID}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "rawSql": "SELECT completion_utc AS time, (2 * loaded_q / (2 * PI() * f0_hz)) AS value, mode AS metric FROM chronological_calibrations WHERE state = 'completed' AND completion_utc IS NOT NULL AND f0_hz IS NOT NULL AND loaded_q IS NOT NULL AND $__timeFilter(completion_utc) AND mode IN (${mode:sqlstring}) AND fit_status IN (${fit_status:sqlstring}) ORDER BY completion_utc",
+          "format": "time_series"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "custom": {
+            "drawStyle": "points",
+            "lineWidth": 0,
+            "pointSize": 5,
+            "showPoints": "always",
+            "spanNulls": false
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^TM010$/"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "blue",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^TM011$/"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "orange",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^TM012$/"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "green",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 14,
+      "type": "table",
+      "title": "Run calibration lookup — entire database",
+      "description": "Entire-database lookup. Associations are temporal evidence only, not verified operational applicability; inspect status and evidence_json.",
+      "gridPos": {
+        "h": 9,
+        "w": 24,
+        "x": 0,
+        "y": 44
+      },
+      "datasource": {
+        "type": "mysql",
+        "uid": "${MYSQL_DATASOURCE_UID}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "rawSql": "SELECT run, mode, identifier, calibration_completion_utc, next_completion_utc, status, evidence_json, fit_status FROM run_calibrations WHERE mode IN (${mode:sqlstring}) AND run IN (${run:csv}) ORDER BY run DESC, mode",
+          "format": "table"
+        }
+      ]
+    },
+    {
+      "id": 15,
+      "type": "table",
+      "title": "Fit anomalies — entire database",
+      "description": "Entire-database anomaly table; not affected by the dashboard time range. Timestamp ambiguity and fit errors are explicit.",
+      "gridPos": {
+        "h": 9,
+        "w": 24,
+        "x": 0,
+        "y": 53
+      },
+      "datasource": {
+        "type": "mysql",
+        "uid": "${MYSQL_DATASOURCE_UID}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "rawSql": "SELECT identifier, mode, completion_utc, state, fit_status, error, measurement_time_status, quality_flags FROM fit_anomalies WHERE mode IN (${mode:sqlstring}) ORDER BY completion_utc DESC",
+          "format": "table"
+        }
+      ]
+    },
+    {
+      "id": 16,
+      "type": "table",
+      "title": "Pending measurements — entire database",
+      "description": "Entire-database pending queue; not affected by the dashboard time range.",
+      "gridPos": {
+        "h": 9,
+        "w": 24,
+        "x": 0,
+        "y": 62
+      },
+      "datasource": {
+        "type": "mysql",
+        "uid": "${MYSQL_DATASOURCE_UID}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "rawSql": "SELECT filename, mode, port, reason, details_json, first_seen_utc, last_seen_utc FROM pending_measurements ORDER BY last_seen_utc DESC",
+          "format": "table"
+        }
+      ]
+    }
+  ]
+}
