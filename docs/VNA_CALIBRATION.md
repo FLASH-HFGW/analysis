@@ -115,6 +115,27 @@ versions, not claims about the historical numerical environment. Functional
 preflight modes are not yet implemented; the existing full preflight covers the
 union of core, logbook and presentation dependencies.
 
+## Operational checkpoint: 16 December 2026
+
+The first operational incremental update processed 185 existing calibrations and
+207 new sessions, completing 205 fits and recording two failed sessions. It
+processed 1,176 trace files, retained 41 pending measurements, found no
+conflicting modified inputs, and retrieved 7,928 logbook records. A subsequent
+dry run found no new complete sessions.
+
+The operational coordinator now preserves the VNA measurement completion time in
+`sessions.completion_utc`; fit execution time remains in
+`fits.completed_utc` and is exported separately. The existing operational
+database was backed up through SQLite's backup API before a targeted repair.
+Measurement times were recovered from stored session metadata and trace
+timestamps, normalized to UTC using the Europe/Rome convention, and marked as
+ambiguous where the source clock was not verified. Associations were recomputed
+for 7,928 distinct runs and 23,784 association rows. Failed sessions are present
+in `fit_anomalies.csv` with their errors, and a recent failed measurement is
+explicitly represented by association status rather than silently falling back
+to an older fit. No new fits were run, historical fit results were preserved,
+and cron remains inactive.
+
 ## External products and reproducibility
 
 Raw traces are in `/home/mazzitel/flash-data/data/LNF/calib`; Phase B/C archives

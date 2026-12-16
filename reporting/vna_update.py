@@ -65,7 +65,7 @@ def create_schema(con):
         completion_utc TEXT, grouping TEXT, state TEXT NOT NULL,
         files_json TEXT NOT NULL, result_json TEXT, fit_status TEXT,
         quality_flags TEXT NOT NULL, error TEXT, imported INTEGER NOT NULL DEFAULT 0,
-        created_utc TEXT NOT NULL, updated_utc TEXT NOT NULL
+        created_utc TEXT NOT NULL, updated_utc TEXT NOT NULL, measurement_time_status TEXT, measurement_time_source TEXT
     );
     CREATE TABLE IF NOT EXISTS fits (
         session_key TEXT PRIMARY KEY REFERENCES sessions(session_key),
@@ -100,6 +100,9 @@ def create_schema(con):
         first_seen TEXT NOT NULL, last_seen TEXT NOT NULL
     );
     """)
+    cols={r[1] for r in con.execute('PRAGMA table_info(sessions)')}
+    for n in ('measurement_time_status','measurement_time_source'):
+        if n not in cols: con.execute(f'ALTER TABLE sessions ADD COLUMN {n} TEXT')
     con.commit()
 
 
@@ -120,6 +123,19 @@ def parse_port_mode(filename):
     if not match:
         return None, None
     return match[1].upper(), MODES[int(match[2]) - 1]
+
+
+def recover_measurement_completion(session):
+    files=session.get("files",{}); times=[]
+    for item in files.values():
+        value=item.get("filename_time") or parse_filename_time(item.get("filename",""))
+        if value: times.append(datetime.fromisoformat(value))
+    meta=datetime.fromisoformat(session["end_unzoned"]) if session.get("end_unzoned") else None
+    trace=max(times) if times else None; value=trace or meta
+    if value is None: return None,"missing_measurement_timestamp",json_text({"source":"none"})
+    status="ambiguous_timezone_inferred_rome" if not (meta and trace and meta != trace) else "ambiguous_metadata_trace_mismatch"
+    source={"trace_end_unzoned":trace.isoformat() if trace else None,"metadata_end_unzoned":meta.isoformat() if meta else None,"rome_candidate_utc":value.replace(tzinfo=ROME).astimezone(UTC).isoformat(),"utc_candidate":value.replace(tzinfo=UTC).isoformat()}
+    return source["rome_candidate_utc"],status,json_text(source)
 
 
 def file_record(path, stable_seconds):
@@ -208,18 +224,16 @@ def insert_session(con, session, result=None, kind="twpa", state="completed",
     now = utc_now()
     start = session.get("start_unzoned")
     end = session.get("end_unzoned")
-    completion = session.get("completion_utc")
-    if completion is None and end:
-        completion = datetime.fromisoformat(end).replace(tzinfo=ROME).astimezone(UTC).isoformat()
+    completion, timestamp_status, timestamp_source = recover_measurement_completion(session)
     con.execute("""
       INSERT OR IGNORE INTO sessions(session_key,identifier,mode,kind,start_unzoned,
         end_unzoned,completion_utc,grouping,state,files_json,result_json,fit_status,
-        quality_flags,error,imported,created_utc,updated_utc)
-      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+        quality_flags,error,imported,created_utc,updated_utc,measurement_time_status,measurement_time_source)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
     """, (key, session.get("id", key[:16]), session["mode"], kind, start, end,
           completion, session.get("grouping"), state, json_text(files),
           json_text(result) if result is not None else None, fields.get("fit_status"),
-          json_text(flags), error, int(imported), now, now))
+          json_text(flags), error, int(imported), now, now, timestamp_status, timestamp_source))
     return key
 
 
@@ -373,9 +387,9 @@ def process_sessions(cfg, con, sessions, dry_run):
                   fields["fit_status"], json_text(fields["quality_flags"]),
                   json_text(fields["formal_errors"]), json_text(fields["provenance"]), now))
             con.execute("""UPDATE sessions SET state='completed',result_json=?,fit_status=?,
-                         quality_flags=?,completion_utc=?,updated_utc=? WHERE session_key=?""",
+                         quality_flags=?,updated_utc=? WHERE session_key=?""",
                         (json_text(result), fields["fit_status"], json_text(fields["quality_flags"]),
-                         now, now, key))
+                         now, key))
             con.commit()
             completed += 1
         except Exception as exc:
@@ -415,22 +429,27 @@ def update_associations(con, rows):
     calibrations = []
     for row in con.execute("""SELECT s.*, f.f0_hz,f.loaded_q,f.q0,f.beta1,f.beta2,f.q22,
                                     f.chi2_ndof,f.fit_status,f.quality_flags
-                               FROM sessions s JOIN fits f USING(session_key)
-                              WHERE s.kind='twpa' AND s.state='completed'"""):
+                               FROM sessions s LEFT JOIN fits f USING(session_key)
+                              WHERE s.kind='twpa' AND s.state IN ('completed','failed')"""):
         if row["completion_utc"]:
             calibrations.append(row)
-    calibrations.sort(key=lambda r: r["completion_utc"])
+    measurements=calibrations; calibrations=[r for r in measurements if r["state"]=="completed" and r["fit_status"]]; status_counts={}
     for run in con.execute("SELECT * FROM runs"):
         start = datetime.fromisoformat(run["start_utc"])
         end = datetime.fromisoformat(run["end_utc"])
         for mode in MODES:
+            prior=[c for c in measurements if c["mode"]==mode and datetime.fromisoformat(c["completion_utc"])<=start]
+            latest=prior[-1] if prior else None
             choices = [c for c in calibrations if c["mode"] == mode
                        and datetime.fromisoformat(c["completion_utc"]) <= start]
             chosen = choices[-1] if choices else None
             later = [c for c in calibrations if c["mode"] == mode
                      and datetime.fromisoformat(c["completion_utc"]) > start]
             nxt = later[0] if later else None
-            if chosen is None:
+            if latest and latest["state"]=="failed":
+                status="recent_measurement_failed"; key=chosen["session_key"] if chosen else None
+                evidence={"temporal_candidate":chosen is not None,"operational_applicability":"blocked_by_recent_failed_measurement","latest_measurement_session_key":latest["session_key"],"latest_measurement_completion_utc":latest["completion_utc"],"latest_measurement_error":latest["error"]}
+            elif chosen is None:
                 status, key = "no_prior_calibration", None
                 evidence = {"temporal_candidate": False}
             else:
@@ -449,12 +468,28 @@ def update_associations(con, rows):
                     "quality_flags": json.loads(chosen["quality_flags"]),
                     "spans_transition": status == "spanning_calibration_transition",
                 }
+            status_counts[status]=status_counts.get(status,0)+1
             con.execute("""INSERT OR REPLACE INTO associations
                 (run,mode,session_key,calibration_completion_utc,next_completion_utc,
                  status,evidence_json,updated_utc) VALUES(?,?,?,?,?,?,?,?)""",
                         (run["run"], mode, key, chosen["completion_utc"] if chosen else None,
                          nxt["completion_utc"] if nxt else None, status, json_text(evidence), now))
     con.commit()
+    return {"distinct_runs":len(rows),"association_rows":len(rows)*len(MODES),"status_counts":status_counts}
+
+
+def repair_measurement_timestamps(con):
+    counts={}
+    for row in con.execute("SELECT * FROM sessions"):
+        x=dict(row); x["files"]=json.loads(row["files_json"]); c,st,src=recover_measurement_completion(x)
+        con.execute("UPDATE sessions SET completion_utc=?,measurement_time_status=?,measurement_time_source=? WHERE session_key=?",(c,st,src,row["session_key"])); counts[st]=counts.get(st,0)+1
+    con.commit(); return counts
+
+
+def backup_database(source_path,backup_path):
+    source=sqlite3.connect(source_path); dest=sqlite3.connect(backup_path)
+    try: source.backup(dest); dest.commit()
+    finally: dest.close(); source.close()
 
 
 def atomic_csv(path, fieldnames, rows):
@@ -471,11 +506,11 @@ def atomic_csv(path, fieldnames, rows):
 def export_tables(con, output):
     output.mkdir(parents=True, exist_ok=True)
     fits = list(con.execute("""SELECT s.identifier,s.mode,s.kind,s.start_unzoned,
-          s.end_unzoned,s.state,f.* FROM sessions s LEFT JOIN fits f USING(session_key)
+          s.end_unzoned,s.completion_utc,s.state,s.error,s.measurement_time_status,s.measurement_time_source,f.* FROM sessions s LEFT JOIN fits f USING(session_key)
           WHERE s.kind='twpa' ORDER BY s.completion_utc"""))
-    fields = ["identifier","mode","kind","start_unzoned","end_unzoned","state"] + list(SCIENTIFIC)
+    fields = ["identifier","mode","kind","start_unzoned","end_unzoned","completion_utc","state","error","measurement_time_status","measurement_time_source","fit_execution_utc"] + list(SCIENTIFIC)
     atomic_csv(output/"chronological_calibrations.csv", fields,
-               [dict(row) for row in fits])
+               [dict(row, fit_execution_utc=row["completed_utc"]) for row in fits])
     runs = []
     for row in con.execute("""SELECT a.*,s.identifier,s.mode,f.f0_hz,f.loaded_q,f.q0,
           f.beta1,f.beta2,f.q22,f.chi2_ndof,f.fit_status,f.quality_flags
@@ -488,9 +523,9 @@ def export_tables(con, output):
                ["run","mode","session_key","identifier","calibration_completion_utc",
                 "next_completion_utc","status"] + list(SCIENTIFIC), runs)
     anomalies = [dict(row) for row in fits
-                 if row["fit_status"] in ("questionable", "failed")
+                 if row["state"] == "failed" or row["fit_status"] in ("questionable", "failed")
                  or json.loads(row["quality_flags"] or "[]")]
-    atomic_csv(output/"fit_anomalies.csv", fields, anomalies)
+    atomic_csv(output/"fit_anomalies.csv", fields, [dict(row, fit_execution_utc=row["completed_utc"], fit_status=row["fit_status"] or "failed") for row in anomalies])
     pending = [dict(row) for row in con.execute(
         "SELECT filename,path,mode,port,reason,details_json,first_seen,last_seen "
         "FROM pending_measurements ORDER BY filename")]
@@ -514,6 +549,7 @@ def configuration(argv=None):
     update.add_argument("--dry-run", action="store_true")
     sub.add_parser("status")
     sub.add_parser("export")
+    repair=sub.add_parser("repair"); repair.add_argument("--backup",type=Path,required=True)
     return parser.parse_args(argv)
 
 
@@ -543,6 +579,14 @@ def main(argv=None):
             export_tables(con, cfg.output)
             print("Exported", cfg.output)
             return 0
+        if cfg.command == "repair":
+            backup_database(cfg.database, cfg.backup)
+            counts=repair_measurement_timestamps(con)
+            rows=[(int(r["run"]),datetime.fromisoformat(r["start_utc"]).timestamp(),datetime.fromisoformat(r["end_utc"]).timestamp(),json.loads(r["source_json"])) for r in con.execute("SELECT * FROM runs ORDER BY run")]
+            summary=update_associations(con,rows); export_tables(con,cfg.output)
+            print("Database backup:",cfg.backup); print("Measurement timestamp statuses:",counts)
+            print("Distinct runs:",summary["distinct_runs"]); print("Association rows:",summary["association_rows"]); print("Association status counts:",summary["status_counts"])
+            return 0
         sessions, arrays, pending, conflicts = scan_raw(cfg, con, persist=not cfg.dry_run)
         print("Already processed calibrations:",
               con.execute("SELECT COUNT(*) FROM fits").fetchone()[0])
@@ -559,8 +603,10 @@ def main(argv=None):
         except Exception as exc:
             print("Logbook unavailable; fits preserved:", exc, file=sys.stderr)
         else:
-            update_associations(con, rows)
-            print("Run associations updated:", len(rows))
+            summary=update_associations(con, rows)
+            print("Distinct runs:",summary["distinct_runs"])
+            print("Association rows:",summary["association_rows"])
+            print("Association status counts:",summary["status_counts"])
         export_tables(con, cfg.output)
     return 0
 

@@ -47,6 +47,11 @@ class IncrementalUpdateTest(unittest.TestCase):
                 sessions, _, _, _ = vna_update.scan_raw(cfg, con)
                 self.assertEqual(len(sessions), 1)
                 self.assertEqual(vna_update.process_sessions(cfg, con, sessions, False)[0], 1)
+                row = con.execute("SELECT completion_utc, measurement_time_status FROM sessions").fetchone()
+                fit_time = con.execute("SELECT completed_utc FROM fits").fetchone()[0]
+                self.assertEqual(row["completion_utc"], "2026-12-16T08:00:10+00:00")
+                self.assertNotEqual(row["completion_utc"], fit_time)
+                self.assertEqual(row["measurement_time_status"], "ambiguous_timezone_inferred_rome")
                 self.assertEqual(mocked.call_count, 1)
                 sessions, _, _, _ = vna_update.scan_raw(cfg, con)
                 self.assertEqual(sessions, [])
