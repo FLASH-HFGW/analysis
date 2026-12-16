@@ -13,6 +13,14 @@ SPEC.loader.exec_module(worker)
 
 
 class Stage2WorkerDiagnosticsTest(unittest.TestCase):
+    def test_worker_validation_command_has_no_bare_official_flag(self):
+        import stage2_worker
+        source = stage2_worker.Path("native.root")
+        compact = stage2_worker.Path("compact.root")
+        command = stage2_worker.validation_command(source, compact, 1)
+        self.assertEqual(command[-2:], ["--run", "1"])
+        self.assertNotIn("--official", command)
+
     def test_publication_receipt_uses_supported_remote_metadata(self):
         import stage2_worker
         local = {"bytes": 123, "sha256": "local-digest"}

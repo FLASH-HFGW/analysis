@@ -375,7 +375,10 @@ def project(source, target, run):
                 keep = keep_episode[data["candidate"]]
                 result = {k:v[keep].copy() for k,v in data.items()}
                 result["candidate"] = episode_map[result["candidate"]]
-                result["parent_3rms"] = np.full(len(result["candidate"]), -1, dtype=np.int64)
+                if r4:
+                    result["parent_3rms"] = remap(result["parent_3rms"], episode_map)
+                else:
+                    result["parent_3rms"] = np.full(len(result["candidate"]), -1, dtype=np.int64)
                 parent_out.extend(result)
             tuple_src = src["BurstV32/threshold_coincidences"]; tuple_out = new_tree("BurstV32/threshold_coincidences", tuple_src)
             for data in tuple_src.iterate(library="np", step_size=STEP):

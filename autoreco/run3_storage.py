@@ -133,11 +133,13 @@ def verify_existing(path, destination, identity, run):
         return verify(destination, local_identity(existing))
 
 
-def publish(path, destination, *, probe=False, run=None):
+def publish(path, destination, *, probe=False, run=None, strict_identity=False):
     """Verify the remote payload before and after atomic promotion."""
     identity = local_identity(path)
     gfal("mkdir", "-p", destination.rsplit("/", 1)[0])
     if not probe and size(destination, missing=True) is not None:
+        if strict_identity:
+            return verify(destination, identity)
         return verify_existing(path, destination, identity, run)
     staged = destination + ".partial-" + uuid.uuid4().hex
     second = staged + "-probe"
@@ -160,7 +162,8 @@ def publish(path, destination, *, probe=False, run=None):
             except RuntimeError:
                 if size(destination, missing=True) is None:
                     raise
-        return verify_existing(path, destination, identity, run)
+        return (verify(destination, identity) if strict_identity
+                else verify_existing(path, destination, identity, run))
     finally:
         for temporary in (staged, second) if probe else (staged,):
             if size(temporary, missing=True) is not None:

@@ -71,3 +71,15 @@ Git commit identity and source-bundle SHA-256 are separate fields. The Revision 
 4. Only after explicit separate authorization should a real pilot be submitted.
 
 No real RAW, HTCondor, GPFS or ROOT-file modification has been performed for Revision 4. The verified implementation is committed as `1d55e5b36ac2f9d4bc1178ee9b8cc348f856a569` and pushed to `origin/experimental/root-v32`. Existing diagnostic and staging directories remain preserved and untracked.
+
+## Revision 4 acceptance follow-up
+
+Three Revision 4 acceptance integration defects are corrected in the pending changes:
+
+- `stage2_worker.py` now constructs validation without the invalid bare `--official` flag; the optional official reference remains available only when an explicit Path is supplied.
+- Revision 4 compact projection remaps `parent_3rms` through the preserved complete threshold catalog instead of resetting it to `-1`.
+- Revision 4 publication calls storage with strict identity mode. Existing and newly promoted destinations must match exact local size and ADLER32; the historical ROOT comparison fallback is not used.
+
+Focused acceptance tests: **7 OK, 1 skipped**; full campaign discovery: **62 OK, 1 skipped**. Syntax, shell syntax and `git diff --check` pass. The skip is the existing `/usr/bin/time`-dependent diagnostic test unavailable in this sandbox.
+
+A corrected deterministic synthetic acquisition was attempted through the actual producer path with ten 1,000,000-sample callbacks at 5 MHz (two complete seconds), nonzero Gaussian ADC noise, no event limit, boundary-crossing exponentially decaying injections, and the unchanged projector/validator. Unique preserved directories were `/tmp/root-v32-r4-e2e-2h966dnd/` and `/tmp/root-v32-r4-e2e-q8_jeer4/`. The first fixture was rejected by the fake reader constructor; the second reached the producer and wrote a baseline HDF5 of approximately 100 MB but the sandbox terminated the process before native ROOT finalization, with no Python traceback and no compact or validator result. Therefore nonzero threshold/matched catalogs, exact snippets, random catalog, full 1 Hz ROOT inventory and validator PASS are **not claimed** from this attempt. No production algorithm was changed to accommodate the fixture. A worker/UI environment with sufficient memory is required to complete this end-to-end acceptance test.

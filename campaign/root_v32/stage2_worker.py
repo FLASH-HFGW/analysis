@@ -69,6 +69,11 @@ def get_publication_mode(job):
         raise ValueError(f"unsupported publication_mode: {mode}")
     return mode
 
+def validation_command(native, compact, run):
+    return [sys.executable, "source/campaign/root_v32/validate_production_compact.py",
+            native, compact, "--run", str(run)]
+
+
 def verify_compact_publication(destination, local, remote):
     """Normalize the supported storage receipt without claiming remote SHA-256."""
     if int(remote["remote_size"]) != int(local["bytes"]):
@@ -131,7 +136,7 @@ def main():
         stage = "compact_projection"
         stages["compact"] = timed([sys.executable, "source/campaign/root_v32/project_production_compact.py", native, compact, "--run", str(run)], diagnostics, "compact")
         stage = "independent_validation"
-        stages["validation"] = timed([sys.executable, "source/campaign/root_v32/validate_production_compact.py", native, compact, "--run", str(run), "--official"], diagnostics, "validation")
+        stages["validation"] = timed(validation_command(native, compact, run), diagnostics, "validation")
         import uproot
         with uproot.open(compact) as root: keys = {key.split(";", 1)[0] for key in root.keys(recursive=True)}
         if any(name in keys for name in ANOMALIES): raise ValueError("excluded anomaly tree present")
@@ -143,7 +148,7 @@ def main():
             from run3_storage import PRODUCTION, publish
             destination = f"{PRODUCTION}/v3.2/run{run:05d}_iq_v3.2.root"
             stage = "publication"
-            refresh_bearer(); remote = publish(compact, destination, run=run)
+            refresh_bearer(); remote = publish(compact, destination, run=run, strict_identity=True)
             published_compact = verify_compact_publication(
                 destination, local["compact"], remote)
             publication = "PASS"
