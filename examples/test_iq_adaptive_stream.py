@@ -41,9 +41,52 @@ class AdaptiveStreamTest(unittest.TestCase):
             words = np.arange(6 * 8192, dtype=np.int16).reshape(6, 8192)
             store.feed(0, 0, words[:, :4096])
             store.request(0, 100, 9000)
-            with self.assertRaisesRegex(ValueError, "would be evicted"):
-                store.feed(0, 4096, words[:, 4096:8192])
+            store.feed(0, 4096, words[:, 4096:8192])
+            with self.assertRaisesRegex(ValueError, "would be evicted") as raised:
+                store.trim()
+            message = str(raised.exception)
+            for field in ("segment=0", "requested=[100,9000)", "available=[0,8192)",
+                          "callback_block_samples=4096", "pending_requests=1"):
+                self.assertIn(field, message)
             store.close()
+
+    def test_adaptive_consume_production_block_boundaries_preserves_overlap(self):
+        block = 1 << 20
+        fs = 5_000_000.0
+        config = {"matched_filter": {"decay_times_s": {m: 8e-7 for m in ("TM010", "TM011", "TM012")},
+                                      "local_max_radius_s": 8e-6}}
+        args = Namespace(welch_nfft=64, template_decay_multiples=2, psd_floor_relative_to_median=1e-4,
+                         post_us=24, pre_us=16, dead_us=8, trigger=6, coincidence_us=2)
+        with tempfile.TemporaryDirectory() as d:
+            stream = AdaptiveStreamer(Path(d), config, args)
+            stream.configure({m: (2*i, 2*i+1) for i, m in enumerate(("TM010", "TM011", "TM012"))},
+                             np.full(6, 1e-3), fs,
+                             {"modes": {m: {"center_digital_IQ_hz": 1_000.} for m in ("TM010", "TM011", "TM012")}})
+            self.assertEqual(stream.store.ring_limit, block)
+            reference = (np.arange(6 * (4 * block), dtype=np.int64).reshape(6, 4 * block) * 3
+                         + np.arange(6, dtype=np.int64)[:, None] * 10000 - 15000).astype(np.int16)
+            intervals = []
+
+            def inject(segment, start, words, unused):
+                peak = start + (len(words[0]) - 1 if start == 0 else 1)
+                pre = round(args.pre_us * 1e-6 * fs)
+                post = round(args.post_us * 1e-6 * fs)
+                interval = (segment, peak - pre, peak + post + 1)
+                intervals.append(interval)
+                stream._requests_for_peaks(segment, [peak])
+
+            stream.filters = {"TM010": object()}
+            stream._process = inject
+            stream.consume(0, 0, reference[:, :block])
+            stream.consume(0, block, reference[:, block:2 * block])
+            stream.consume(1, 0, reference[:, 2 * block:3 * block])
+            stream.consume(1, block, reference[:, 3 * block:])
+            self.assertEqual(stream.store.ring_start + stream.store.ring.shape[1], stream.store.end)
+            self.assertEqual(len(intervals), 4)
+            for actual, (segment, lo, hi) in zip(stream.store.fetch(intervals), intervals):
+                source = reference[:, lo:hi] if segment == 0 else reference[:, 2 * block + lo:2 * block + hi]
+                np.testing.assert_array_equal(actual, source)
+            stream.store.close()
 
     def test_selected_store_exact_six_channel_interval(self):
         with tempfile.TemporaryDirectory() as d:

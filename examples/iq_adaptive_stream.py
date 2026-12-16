@@ -29,6 +29,7 @@ class SelectedADCStore:
         self.requests = []
         self.index = []
         self.offset = 0
+        self.callback_block_samples = 0
 
     def _reset_segment(self, segment):
         if self.segment is not None and segment != self.segment:
@@ -45,18 +46,27 @@ class SelectedADCStore:
         if self.ring.size and start != self.ring_start + self.ring.shape[1]:
             self.flush(force=True)
             self.ring = np.empty((6, 0), dtype=np.int16)
+        self.callback_block_samples = int(words.shape[1])
         joined = np.concatenate((self.ring, words), axis=1)
         joined_start = int(start) - (joined.shape[1] - words.shape[1])
         self.ring_start = joined_start
         self.ring = joined
         self.end = int(start + words.shape[1])
-        # Flush while the complete newly joined block is still available.
-        # A pending interval must never be evicted before it is written.
+
+    def trim(self):
+        # Detection registers requests after feed(). Keep the complete joined
+        # blocks until those requests have been registered, then flush before
+        # evicting any samples from the bounded ring.
         self.flush(force=False)
         trim_start = self.end - min(self.ring_limit, self.ring.shape[1])
         for seg, lo, hi in self.requests:
             if seg == self.segment and lo < trim_start:
-                raise ValueError("adaptive snippet interval would be evicted from bounded ADC ring")
+                raise ValueError(
+                    "adaptive snippet interval would be evicted from bounded ADC ring: "
+                    f"segment={seg} requested=[{lo},{hi}) "
+                    f"available=[{self.ring_start},{self.ring_start + self.ring.shape[1]}) "
+                    f"callback_block_samples={self.callback_block_samples} "
+                    f"pending_requests={len(self.requests)}")
         if self.ring.shape[1] > self.ring_limit:
             self.ring = self.ring[:, -self.ring_limit:]
             self.ring_start = self.end - self.ring.shape[1]
@@ -85,7 +95,13 @@ class SelectedADCStore:
                 continue
             a, b = lo - self.ring_start, hi - self.ring_start
             if seg != self.segment or a < 0 or b > self.ring.shape[1]:
-                raise ValueError("adaptive snippet interval fell outside bounded ADC ring")
+                raise ValueError(
+                    "adaptive snippet interval fell outside bounded ADC ring: "
+                    f"segment={seg} requested=[{lo},{hi}) "
+                    f"available_segment={self.segment} "
+                    f"available=[{self.ring_start},{self.ring_start + self.ring.shape[1]}) "
+                    f"callback_block_samples={self.callback_block_samples} "
+                    f"pending_requests={len(self.requests)}")
             data = np.ascontiguousarray(self.ring[:, a:b].T)
             self.file.seek(0, 2)
             data.tofile(self.file)
@@ -267,6 +283,7 @@ class AdaptiveStreamer:
                 self.training[mode].append(z[mode][:take])
             self.training_count += take
             if self.training_count < self.training_target:
+                self.store.trim()
                 return
             training_words = np.concatenate(self.training_words, axis=1)
             training_z = {m: np.concatenate(self.training[m]) for m in MODES}
@@ -275,8 +292,10 @@ class AdaptiveStreamer:
             if take < len(words[0]):
                 tail_start = start + take
                 self._process(segment, tail_start, words[:, take:], {m: z[m][take:] for m in MODES})
+            self.store.trim()
             return
         self._process(segment, start, words, z)
+        self.store.trim()
 
     def finish(self):
         for mode, sink in enumerate(self.mode_sinks):
