@@ -85,6 +85,7 @@
 
 - No full adaptive-causal-v1 reconstruction has completed successfully; no production ROOT, validator PASS, or GPFS result exists for Runs 06753/06890.
 - The current Stage 2 worker automatically publishes a validated compact ROOT to its canonical destination. This behavior is unchanged but requires operational review before resubmission.
+- The worker now also supports an explicit manifest-only mode, `publication_mode: "validation_only"`: it runs reconstruction, projection and validation, skips GFAL publication, records validation PASS/publication NOT_REQUESTED, retains the compact ROOT for HTCondor transfer, and removes RAW/native intermediates after receipt creation. Production publication remains unchanged.
 - Prepare a new bundle only from a clean detached worktree at the exact committed Git snapshot below; do not reuse the pre-fix bundle.
 - User will independently prepare manifests, run Condor dry-runs, and submit the pilot jobs. No submission is authorized by this checkpoint.
 
@@ -101,7 +102,7 @@
 
 Use a unique output directory outside the packaging worktree:
 
-    git worktree add --detach /tmp/root-v32-package-8ffb0f2 /home/mazzitel/HFGW/analysis-v32/.git-worktree-package-8ffb0f2
+    git worktree add --detach /home/mazzitel/HFGW/analysis-v32/.git-worktree-package-8ffb0f2 8ffb0f2bd7cc4a12b0fec877a72113f988e23e27
     /usr/bin/python3.9 /home/mazzitel/HFGW/analysis-v32/.git-worktree-package-8ffb0f2/campaign/root_v32/build_source_bundle.py /tmp/root-v32-bundle-8ffb0f2 --repo /home/mazzitel/HFGW/analysis-v32/.git-worktree-package-8ffb0f2
     cat /tmp/root-v32-bundle-8ffb0f2/commit
     cat /tmp/root-v32-bundle-8ffb0f2/source.sha256

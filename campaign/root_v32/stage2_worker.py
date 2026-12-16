@@ -63,6 +63,12 @@ def verify_source_integrity(job):
     verify_extracted(Path("source"))
     return digest
 
+def get_publication_mode(job):
+    mode = job.get("publication_mode", "production")
+    if mode not in ("production", "validation_only"):
+        raise ValueError(f"unsupported publication_mode: {mode}")
+    return mode
+
 
 def record_failure(diagnostics, stage, error):
     diagnostics.mkdir(parents=True, exist_ok=True)
@@ -76,6 +82,7 @@ def record_failure(diagnostics, stage, error):
 def main():
     job = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
     run = int(job["run"]); resources = job["resources"]; raw_info = job["raw"]
+    publication_mode = get_publication_mode(job)
     scratch = float(resources["scratch_limit_gib"])
     if scratch <= 0 or scratch > float(resources["disk_reserve_gib"]): raise ValueError("invalid scratch reservation")
     diagnostics = Path("results") / f"run{run:05d}"
@@ -101,7 +108,7 @@ def main():
         data = json.loads(config.read_text(encoding="utf-8")); data["run"] = run
         if data["output"]["policy"] != POLICY or data["processing"].get("native_anomalies") is not False: raise ValueError("wrong Stage 2 configuration")
         run_config.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n")
-        from run3_storage import PRODUCTION, download_raw, publish
+        from run3_storage import download_raw
         stage = "raw_download"
         refresh_bearer(); download_raw(raw_info["url"], raw)
         stage = "raw_identity"
@@ -117,11 +124,18 @@ def main():
         with uproot.open(compact) as root: keys = {key.split(";", 1)[0] for key in root.keys(recursive=True)}
         if any(name in keys for name in ANOMALIES): raise ValueError("excluded anomaly tree present")
         local = {"native_intermediate": identity(native), "compact": identity(compact)}
-        destination = f"{PRODUCTION}/v3.2/run{run:05d}_iq_v3.2.root"
-        stage = "publication"
-        refresh_bearer(); remote = publish(compact, destination, run=run)
-        if remote["sha256"] != local["compact"]["sha256"] or remote["bytes"] != local["compact"]["bytes"]: raise ValueError("remote compact mismatch")
-        receipt = {"run": run, "policy": POLICY, "git_commit": job["git_commit"], "source_bundle_sha256": source_digest, "raw": raw_info, "local": local, "published_compact": {"url": destination, **remote}, "stages": stages, "environment": json.loads((diagnostics / "environment.json").read_text()), "free_disk_before": free_before, "free_disk_after_publication": shutil.disk_usage(Path.cwd()).free, "validation": "PASS", "publication": "PASS"}
+        if publication_mode == "validation_only":
+            published_compact = None
+            publication = "NOT_REQUESTED"
+        else:
+            from run3_storage import PRODUCTION, publish
+            destination = f"{PRODUCTION}/v3.2/run{run:05d}_iq_v3.2.root"
+            stage = "publication"
+            refresh_bearer(); remote = publish(compact, destination, run=run)
+            if remote["sha256"] != local["compact"]["sha256"] or remote["bytes"] != local["compact"]["bytes"]: raise ValueError("remote compact mismatch")
+            published_compact = {"url": destination, **remote}
+            publication = "PASS"
+        receipt = {"run": run, "policy": POLICY, "git_commit": job["git_commit"], "source_bundle_sha256": source_digest, "raw": raw_info, "local": local, "published_compact": published_compact, "stages": stages, "environment": json.loads((diagnostics / "environment.json").read_text()), "free_disk_before": free_before, "free_disk_after_publication": shutil.disk_usage(Path.cwd()).free, "validation": "PASS", "publication_mode": publication_mode, "publication": publication}
         (diagnostics / "receipt.json").write_text(json.dumps(receipt, indent=2, sort_keys=True) + "\n")
         raw.unlink(); native.unlink()
     except Exception as error:

@@ -13,6 +13,12 @@ SPEC.loader.exec_module(worker)
 
 
 class Stage2WorkerDiagnosticsTest(unittest.TestCase):
+    def test_validation_only_mode_does_not_request_publication(self):
+        self.assertEqual(worker.get_publication_mode({"publication_mode": "validation_only"}), "validation_only")
+        self.assertEqual(worker.get_publication_mode({}), "production")
+        with self.assertRaises(ValueError):
+            worker.get_publication_mode({"publication_mode": "unknown"})
+
     @unittest.skipUnless(Path("/usr/bin/time").exists(), "worker time utility is unavailable in this environment")
     def test_failed_phase_preserves_separate_logs_and_exit_code(self):
         with tempfile.TemporaryDirectory() as tmp:
