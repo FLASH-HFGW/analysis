@@ -1,7 +1,7 @@
 # FLASH ROOT v3.2 — Operational Checkpoint
 
-**Last updated:** 2026-12-15 (Europe/Rome)
-**Status:** adaptive-causal-v1 pilot jobs failed in native reconstruction; no adaptive production ROOT has been validated or published.
+**Last updated:** 2026-12-16 (Europe/Rome)
+**Status:** Stage 2 source-bundle layout and integrity correction committed and tested; no adaptive production ROOT has been validated or published.
 
 ## Authority and scope
 
@@ -75,32 +75,39 @@
 
 ## Software provenance
 
-- Verified Git software commit: `16c9df2447e0d0f30071c98c34ca1d47b4902ed2`.
-- Adaptive source bundle: `.stage2-submit-20261215/source.tar.gz`; SHA-256 `20588818c0e771005cb52f08342582cafaeece3e9f503756f252ae06c988f00f`.
+- Verified Git software commit: `8ffb0f2bd7cc4a12b0fec877a72113f988e23e27` (source-bundle correction; pushed to `origin/experimental/root-v32`).
+- Historical pre-fix adaptive source bundle: `.stage2-submit-20261215/source.tar.gz`; SHA-256 `20588818c0e771005cb52f08342582cafaeece3e9f503756f252ae06c988f00f`; do not reuse.
 - Dependency bundle SHA-256: `a52f9d15b29cbcb0614ddda47c6f6757140c7cfa7d1d1ecfda7aed5256d8fc3a`.
 - Git commit identity and source-bundle digests are distinct provenance fields; neither digest is a Git commit.
 - Callback correction commit: a1ef06f (full commit is recorded by Git) is pushed to origin/experimental/root-v32. The pre-fix .stage2-submit-20261215/source.tar.gz must not be reused.
 
 ## Open issues and immediate next actions
 
-- Monitor jobs 11579.0/11580.0 with `condor_q -global` and inspect each isolated `results/runNNNNN/` directory.
-- On completion, verify child-stage exit codes, resource logs, RAW identity, native-to-compact retention, absence of all six anomaly trees, exact ADC references, both PSD products and independent validator PASS.
-- Verify remote compact-only GFAL publication, byte size and SHA-256 before accepting a run as production.
-- Generate the scientific report and VNA audit only from validated outputs; record unavailable fields explicitly.
-- If adaptive production fails, preserve diagnostics and do not silently fall back to the historical pipeline or resubmit.
+- No full adaptive-causal-v1 reconstruction has completed successfully; no production ROOT, validator PASS, or GPFS result exists for Runs 06753/06890.
+- The current Stage 2 worker automatically publishes a validated compact ROOT to its canonical destination. This behavior is unchanged but requires operational review before resubmission.
+- Prepare a new bundle only from a clean detached worktree at the exact committed Git snapshot below; do not reuse the pre-fix bundle.
+- User will independently prepare manifests, run Condor dry-runs, and submit the pilot jobs. No submission is authorized by this checkpoint.
 
 ## Callback correction and reproducibility
 
 - process() now accepts explicit on_adc_config and invokes it once, after BOR-derived mapping, ADC scale, sampling rate and RF/LO coordinates are available, before the first on_adc block.
 - baseline() forwards the separate configuration callback; adaptive production passes adaptive.configure and adaptive.consume separately. Ordinary callbacks and the AdaptiveStreamer.consume() fail-fast guard remain intact.
 - Focused verification after the correction: **45 tests, OK (1 skipped)**; /usr/bin/time-dependent worker test skipped because it is unavailable in the submit-host sandbox. py_compile and git diff --check passed.
-- campaign/root_v32/build_source_bundle.py now refuses dirty worktrees and creates source.tar.gz, commit, and source.sha256 from exact committed HEAD. A source-bundle digest is never used as the Git commit.
+- campaign/root_v32/build_source_bundle.py now refuses dirty worktrees and creates a repository-relative source.tar.gz, commit, and source.sha256 from exact committed HEAD. The worker verifies the manifest digest before extraction and re-verifies the archive/layout before execution. A source-bundle digest is never used as the Git commit.
+- The fixed archive has repository-relative entries (examples/, config/, campaign/, autoreco/), matching the worker tar extraction convention; the erroneous source/source/ layout is rejected.
+- Regression verification: 50 tests, OK (1 skipped), Python syntax checks, worker shell syntax, and git diff checks passed. The one skip is the /usr/bin/time-dependent worker test unavailable in the submit-host sandbox.
 
-## Immediate next actions
+## Immutable packaging procedure
 
-- Rebuild the worker bundle with campaign/root_v32/build_source_bundle.py from clean commit a1ef06f; record its new digest and use that commit/digest pair in future manifests.
-- Manually inspect the rebuilt bundle and manifests before any future pilot submission; no submission is authorized by this checkpoint.
-- Preserve the two failed-job diagnostics and do not modify existing ROOT products.
+Use a unique output directory outside the packaging worktree:
+
+    git worktree add --detach /tmp/root-v32-package-8ffb0f2 /home/mazzitel/HFGW/analysis-v32/.git-worktree-package-8ffb0f2
+    /usr/bin/python3.9 /home/mazzitel/HFGW/analysis-v32/.git-worktree-package-8ffb0f2/campaign/root_v32/build_source_bundle.py /tmp/root-v32-bundle-8ffb0f2 --repo /home/mazzitel/HFGW/analysis-v32/.git-worktree-package-8ffb0f2
+    cat /tmp/root-v32-bundle-8ffb0f2/commit
+    cat /tmp/root-v32-bundle-8ffb0f2/source.sha256
+    tar -tzf /tmp/root-v32-bundle-8ffb0f2/source.tar.gz | sed -n '1,20p'
+
+The output directory must remain outside the detached worktree. The builder must report the full commit and archive SHA-256; place those exact values in each future manifest. Preserve existing diagnostic artifacts and do not modify existing ROOT products.
 
 ## Guardrails
 
