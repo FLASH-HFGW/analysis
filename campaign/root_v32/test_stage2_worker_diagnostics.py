@@ -13,6 +13,17 @@ SPEC.loader.exec_module(worker)
 
 
 class Stage2WorkerDiagnosticsTest(unittest.TestCase):
+    def test_publication_receipt_uses_supported_remote_metadata(self):
+        import stage2_worker
+        local = {"bytes": 123, "sha256": "local-digest"}
+        remote = {"remote_size": 123, "local_adler32": "abc", "remote_adler32": "abc"}
+        receipt = stage2_worker.verify_compact_publication("gfal://example/compact.root", local, remote)
+        self.assertEqual(receipt["local_sha256"], "local-digest")
+        self.assertEqual(receipt["checksum_type"], "ADLER32")
+        self.assertNotIn("remote_sha256", receipt)
+        with self.assertRaises(ValueError):
+            stage2_worker.verify_compact_publication("gfal://example/compact.root", local, {"remote_size": 124})
+
     def test_validation_only_mode_does_not_request_publication(self):
         self.assertEqual(worker.get_publication_mode({"publication_mode": "validation_only"}), "validation_only")
         self.assertEqual(worker.get_publication_mode({}), "production")

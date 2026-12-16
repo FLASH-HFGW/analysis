@@ -9,6 +9,7 @@ import h5py
 from iq_compact_spectra import CompactSpectra
 
 from iq_adaptive_stream import AdaptiveStreamer, SelectedADCStore
+from root_v32_revision3 import Revision3Accumulator
 from unittest.mock import patch
 from types import SimpleNamespace
 
@@ -119,6 +120,22 @@ class AdaptiveStreamTest(unittest.TestCase):
                 self.assertAlmostEqual(float(np.sum(ten, dtype=np.float64) * 10),
                                        float(np.sum(wide, dtype=np.float64) * (5_000_000 / 16_384)), delta=1e-2)
 
+    def test_revision4_spectra_archive_only_native_one_hz_product(self):
+        with tempfile.TemporaryDirectory() as d:
+            with h5py.File(Path(d) / "spectra.h5", "w") as h5:
+                group = h5.create_group("spectra")
+                args = Namespace(compression=None, bin_hz=1, max_psd=False, band=[],
+                                 band_product="psd", revision3=True, revision4=True)
+                spectra = CompactSpectra(group, 64, ("TM010", "TM011", "TM012"), args)
+                rng = np.random.default_rng(42)
+                for mode in ("TM010", "TM011", "TM012"):
+                    spectra.write(mode, np.zeros(64, np.complex64), rng.random(64))
+                spectra.finish(1)
+                self.assertEqual(group["TM010/mean_psd"].shape, (64,))
+                self.assertNotIn("mean_psd_305hz", group["TM010"])
+                self.assertNotIn("window_psd", group["TM010"])
+                self.assertEqual(group["TM010/mean_psd"].attrs["frequency_spacing_hz"], 1.0)
+
     def test_adaptive_consumer_is_bounded_and_writes_catalogs(self):
         config = {"matched_filter": {"decay_times_s": {m: 8e-7 for m in ("TM010", "TM011", "TM012")},
                                       "local_max_radius_s": 8e-6}}
@@ -183,7 +200,7 @@ class AdaptiveStreamTest(unittest.TestCase):
 
         args = Namespace(
             split_pairs={"TM010": [0, 1], "TM011": [2, 3], "TM012": [4, 5]},
-            revision3_bin_hz=10, max_events=2, software_commit="test-commit",
+            revision3_bin_hz=1, revision4=True, max_events=2, software_commit="test-commit",
             raw_url="", pre_us=16, post_us=24, dead_us=8, trigger=6,
             coincidence_us=2, template_decay_multiples=2, welch_nfft=32,
             psd_floor_relative_to_median=1e-4)
@@ -199,15 +216,22 @@ class AdaptiveStreamTest(unittest.TestCase):
             hdf = Path(d) / "baseline.h5"
             stream = AdaptiveStreamer(Path(d) / "adaptive", config, args)
             calls = []
+            accumulators = []
 
             def on_adc_config(pairs, scale, fs, coordinates):
                 calls.append((pairs, np.asarray(scale).copy(), fs, coordinates))
                 stream.configure(pairs, scale, fs, coordinates)
+                accumulators.append(Revision3Accumulator({
+                    "fs_hz": fs, "pairs_json": __import__("json").dumps(pairs),
+                    "bor_settings_json": __import__("json").dumps({
+                        "Channel_range_mV": [2000] * 6})}, config, 1))
 
             delivered = []
             def on_adc(segment, start, channels):
                 delivered.append((segment, start, len(channels[0])))
                 stream.consume(segment, start, channels)
+                self.assertEqual(len(accumulators), 1)
+                accumulators[0].feed(segment, start, channels)
 
             with patch("midas.file_reader.MidasFile",
                        lambda *unused, **kwargs: Reader(events)):
@@ -222,8 +246,13 @@ class AdaptiveStreamTest(unittest.TestCase):
             self.assertEqual(fs, 64.0)
             self.assertEqual(coordinates["modes"]["TM010"]["I_channel_zero_based"], 0)
             self.assertEqual(stream.training_count, 64)
-            stream.finish()
-            stream.store.close()
+            threshold, matched, diagnostic, store, scale_out = stream.finish()
+            with h5py.File(Path(d) / "baseline.h5", "a") as h5:
+                accumulators[0].finish(h5, threshold, matched)
+                self.assertEqual(h5["revision3"].attrs["policy"],
+                                 "3.2-production-revision4-adaptive-causal-v1")
+                self.assertEqual(int(h5["revision3"].attrs["sample_count"]), 128)
+            store.close()
 
 
 if __name__ == "__main__":

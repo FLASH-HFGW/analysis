@@ -1,8 +1,8 @@
 import hashlib,json,math
 from pathlib import Path
 MODES=("TM010","TM011","TM012")
-POLICY="3.2-production-revision3"
-SCHEMA="root-v32-production-3"
+POLICY="3.2-production-revision4-adaptive-causal-v1"
+SCHEMA="root-v32-production-4"
 def canonical_json(value): return json.dumps(value,sort_keys=True,separators=(",",":"),ensure_ascii=True)
 def digest(value): return hashlib.sha256(canonical_json(value).encode("utf-8")).hexdigest()
 def validate(c):
@@ -12,11 +12,10 @@ def validate(c):
  if c["schema"]!=SCHEMA: raise ValueError("unsupported configuration schema")
  if (type(c["spectra"]["sample_rate_hz"]) not in (int, float)
      or not math.isfinite(float(c["spectra"]["sample_rate_hz"])) or float(c["spectra"]["sample_rate_hz"]) <= 0
-     or type(c["spectra"]["mean_bin_hz"]) not in (int, float)
-     or not math.isfinite(float(c["spectra"]["mean_bin_hz"])) or float(c["spectra"]["mean_bin_hz"]) <= 0
-     or not math.isclose(float(c["spectra"]["sample_rate_hz"]) / float(c["spectra"]["mean_bin_hz"]),
-                        round(float(c["spectra"]["sample_rate_hz"]) / float(c["spectra"]["mean_bin_hz"])))):
-  raise ValueError("invalid Revision 3 spectral configuration")
+     or c["spectra"].get("archive_bin_hz") != 1):
+  raise ValueError("invalid Revision 4 spectral configuration")
+ if c["processing"].get("revision4") is not True or c["processing"].get("threshold_waveform_requests") is not False:
+  raise ValueError("Revision 4 adaptive settings are not enabled")
  mf=c["matched_filter"]
  if set(mf["decay_times_s"])!=set(MODES) or any(float(mf["decay_times_s"][m])<=0 for m in MODES): raise ValueError("invalid matched-filter decay times")
  if (type(mf["template_decay_multiples"]) not in (int, float)
@@ -37,5 +36,5 @@ def load(path):
  c=json.loads(Path(path).read_text()); validate(c); return c,canonical_json(c),digest(c)
 def resolved(c,run,fs_hz,lo,software_commit):
  r=json.loads(canonical_json(c)); mf=r["matched_filter"]; samples={m:int(math.ceil(mf["template_decay_multiples"]*mf["decay_times_s"][m]*fs_hz)) for m in MODES}; radius=int(round(mf["local_max_radius_s"]*fs_hz))
- r["derived"]={"run":int(run),"sample_rate_hz":float(fs_hz),"native_anomalies":bool(r["processing"].get("native_anomalies", True)),"lo":lo,"software_commit":software_commit,"policy":POLICY,"template_samples":samples,"kernel_coefficients":{m:2*samples[m]+1 for m in MODES},"local_max_radius_samples":radius,"guard_samples":max(samples.values())+radius+1,"config_sha256":digest(c)}
+ r["derived"]={"run":int(run),"sample_rate_hz":float(fs_hz),"native_anomalies":bool(r["processing"].get("native_anomalies", True)),"lo":lo,"software_commit":software_commit,"policy":r["output"]["policy"],"template_samples":samples,"kernel_coefficients":{m:2*samples[m]+1 for m in MODES},"local_max_radius_samples":radius,"guard_samples":max(samples.values())+radius+1,"config_sha256":digest(c)}
  return r

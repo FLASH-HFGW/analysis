@@ -236,8 +236,6 @@ class AdaptiveStreamer:
                 for lo, hi in zip(edges[::2], edges[1::2]):
                     peak = int(start + lo + np.argmax(amp[lo:hi]))
                     peaks.append(peak)
-                    if cut >= 5:
-                        self._requests_for_peaks(segment, [peak])
                 if cut == 3:
                     threshold_peaks[mi].extend(peaks)
             model = self.filters[mode]
@@ -300,9 +298,8 @@ class AdaptiveStreamer:
     def finish(self):
         for mode, sink in enumerate(self.mode_sinks):
             detector = self.detectors[MODES[mode]]
-            for row in detector.pending.values():
+            for row in detector.finish():
                 sink.append(row)
-            detector.pending.clear()
             for row in sink.rows:
                 self.threshold.append(tuple(row))
         self.store.flush(force=True)

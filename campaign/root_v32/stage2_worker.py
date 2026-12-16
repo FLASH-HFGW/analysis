@@ -13,7 +13,7 @@ import time
 
 from verify_source_bundle import verify_archive, verify_extracted
 
-POLICY = "3.2-production-revision3-compact-v3-no-native-anomalies"
+POLICY = "3.2-production-revision4-adaptive-causal-v1"
 MODES = ("TM010", "TM011", "TM012")
 ANOMALIES = tuple(f"{m}/Anomalies/{k}" for m in MODES for k in ("episodes", "population"))
 
@@ -68,6 +68,18 @@ def get_publication_mode(job):
     if mode not in ("production", "validation_only"):
         raise ValueError(f"unsupported publication_mode: {mode}")
     return mode
+
+def verify_compact_publication(destination, local, remote):
+    """Normalize the supported storage receipt without claiming remote SHA-256."""
+    if int(remote["remote_size"]) != int(local["bytes"]):
+        raise ValueError("remote compact size mismatch")
+    return {"url": destination,
+            "local_sha256": local["sha256"],
+            "local_bytes": local["bytes"],
+            "remote_size": remote["remote_size"],
+            "checksum_type": "ADLER32",
+            "local_adler32": remote.get("local_adler32"),
+            "remote_adler32": remote.get("remote_adler32")}
 
 
 def record_failure(diagnostics, stage, error):
@@ -132,8 +144,8 @@ def main():
             destination = f"{PRODUCTION}/v3.2/run{run:05d}_iq_v3.2.root"
             stage = "publication"
             refresh_bearer(); remote = publish(compact, destination, run=run)
-            if remote["sha256"] != local["compact"]["sha256"] or remote["bytes"] != local["compact"]["bytes"]: raise ValueError("remote compact mismatch")
-            published_compact = {"url": destination, **remote}
+            published_compact = verify_compact_publication(
+                destination, local["compact"], remote)
             publication = "PASS"
         receipt = {"run": run, "policy": POLICY, "git_commit": job["git_commit"], "source_bundle_sha256": source_digest, "raw": raw_info, "local": local, "published_compact": published_compact, "stages": stages, "environment": json.loads((diagnostics / "environment.json").read_text()), "free_disk_before": free_before, "free_disk_after_publication": shutil.disk_usage(Path.cwd()).free, "validation": "PASS", "publication_mode": publication_mode, "publication": publication}
         (diagnostics / "receipt.json").write_text(json.dumps(receipt, indent=2, sort_keys=True) + "\n")

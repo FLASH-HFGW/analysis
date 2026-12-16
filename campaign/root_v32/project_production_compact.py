@@ -7,7 +7,8 @@ from pathlib import Path
 import numpy as np
 import uproot
 
-POLICY = "3.2-production-revision3-compact-v3-no-native-anomalies"
+POLICY = "3.2-production-revision4-adaptive-causal-v1"
+HISTORICAL_POLICY = "3.2-production-revision3-compact-v3-no-native-anomalies"
 STEP = 131072
 SPECIAL = {"BurstV32/threshold", "BurstV32/tags", "BurstV32/coincidences",
            "BurstV32/cross_method", "BurstV32/threshold_parents",
@@ -37,7 +38,7 @@ def remap(values, mapping):
     out[valid] = mapping[values[valid]]
     return out
 
-def scan_snippet_refs(src):
+def scan_snippet_refs(src, retain_threshold_waveforms=True):
     n = src["BurstV32/snippets"].num_entries
     three = np.zeros(n, dtype=bool)
     retained = np.zeros(n, dtype=bool)
@@ -52,7 +53,7 @@ def scan_snippet_refs(src):
             refs[cut] += int(valid.sum())
             if cut == 3:
                 three[data["snippet"][valid]] = True
-            else:
+            elif retain_threshold_waveforms:
                 retained[data["snippet"][valid]] = True
     matched_refs = 0
     for data in src["BurstV32/matched"].iterate(["snippet"], library="np", step_size=STEP):
@@ -60,19 +61,20 @@ def scan_snippet_refs(src):
         matched_refs += int(valid.sum())
         retained[data["snippet"][valid]] = True
     shared = int(np.count_nonzero(three & retained))
-    keep = retained | (three & retained)
+    keep = retained | (three & retained) if retain_threshold_waveforms else retained
     mapping = np.full(n, -1, dtype=np.int64)
     mapping[keep] = np.arange(keep.sum())
     return {"keep": keep, "map": mapping, "counts": counts, "refs": refs,
             "matched_refs": matched_refs, "shared_3sigma": shared}
 
-def build_maps(src):
+def build_maps(src, keep_all_thresholds=False):
     threshold = src["BurstV32/threshold"]
     keep_episode = np.zeros(threshold.num_entries, dtype=bool)
     pos = 0
     for data in threshold.iterate(["rms_multiple"], library="np", step_size=STEP):
         end = pos + len(data["rms_multiple"])
-        keep_episode[pos:end] = data["rms_multiple"] >= 5
+        keep_episode[pos:end] = (np.ones(end-pos, dtype=bool) if keep_all_thresholds
+                                 else data["rms_multiple"] >= 5)
         pos = end
     episode_map = np.full(len(keep_episode), -1, dtype=np.int64)
     episode_map[keep_episode] = np.arange(keep_episode.sum())
@@ -267,8 +269,10 @@ def project(source, target, run):
         schema = json.loads(str(src["BurstV32/schema"]))
         fs_hz = float(schema["fs_hz"])
         if not np.isfinite(fs_hz) or fs_hz <= 0: raise ValueError("invalid schema fs_hz")
-        refs = scan_snippet_refs(src)
-        keep_episode, episode_map, tag_map = build_maps(src)
+        r4 = schema.get("version") == "root-v32-production-4"
+        output_policy = POLICY if r4 else HISTORICAL_POLICY
+        refs = scan_snippet_refs(src, retain_threshold_waveforms=not r4)
+        keep_episode, episode_map, tag_map = build_maps(src, keep_all_thresholds=r4)
         snippet_keep = refs["keep"]
         timing = src["Timing/digitizer_events"].arrays(library="np")
         random_catalog = src["revision3/random_noise_catalog"].arrays(library="np")
@@ -281,7 +285,7 @@ def project(source, target, run):
         pos = 0
         for data in cluster_src.iterate(["threshold_mask"], library="np", step_size=STEP):
             end = pos + len(data["threshold_mask"])
-            cluster_mask[pos:end] = data["threshold_mask"] & 6
+            cluster_mask[pos:end] = data["threshold_mask"] if r4 else data["threshold_mask"] & 6
             pos = end
         keep_cluster = cluster_mask != 0
         cluster_map = np.full(len(cluster_mask), -1, dtype=np.int64)
@@ -290,9 +294,9 @@ def project(source, target, run):
         for data in src["Timing/digitizer_events"].iterate(["samples"], library="np", step_size=STEP):
             live_samples += int(data["samples"].sum())
         live_time = live_samples / fs_hz
-        policy = {"policy": POLICY, "run": run,
+        policy = {"policy": output_policy, "run": run,
                   "source": {"bytes": source.stat().st_size, "sha256": sha256(source)},
-                  "three_rms": {"individual_episode_catalog": False,
+                  "three_rms": {"individual_episode_catalog": bool(r4),
                                 "waveform_snippets": False,
                                 "shared_snippets_retained": refs["shared_3sigma"],
                                 "aggregate_tree": "BurstV32/3rms_aggregate"},
@@ -306,14 +310,16 @@ def project(source, target, run):
                   "native_v31": {"population_trees": "excluded_stage2",
                                   "episode_trees": "excluded_stage2",
                                   "computation": "disabled_revision3"}}
-        new_schema = dict(schema, version=POLICY,
+        new_schema = dict(schema, version=output_policy,
                           retention=["matched", "5rms", "7rms", "threshold-coincidences-high", "3rms-aggregates"],
-                          three_rms_policy="aggregate-only; no individual episodes or waveform snippets",
+                          three_rms_policy=("full individual threshold catalog; no threshold waveform snippets" if r4 else "aggregate-only; no individual episodes or waveform snippets"),
                           source_policy=schema.get("version"),
                           native_v31_population_policy="excluded_stage2",
                           native_v31_episode_policy="excluded_stage2",
                           native_anomaly_computation="disabled_revision3",
-                          adaptive_selection_policy="adaptive-causal-v1")
+                          adaptive_selection_policy="adaptive-causal-v1",
+                          threshold_waveform_requests=False if r4 else True,
+                          spectral_archive="native 1 Hz run-averaged rectangular PSD" if r4 else "Revision 3 archived PSD")
         with uproot.recreate(target, compression=src.file.compression) as out:
             dirs = {"": out}
             dirs["BurstV32"] = out.mkdir("BurstV32")
@@ -336,7 +342,7 @@ def project(source, target, run):
             threshold_out = new_tree("BurstV32/threshold", threshold_src)
             pos = 0
             for data in threshold_src.iterate(library="np", step_size=STEP):
-                use = data["rms_multiple"] >= 5
+                use = np.ones(len(data["rms_multiple"]), dtype=bool) if r4 else data["rms_multiple"] >= 5
                 result = {k:v[use].copy() for k,v in data.items()}
                 result["snippet"] = remap(result["snippet"], refs["map"])
                 threshold_out.extend(result); pos += len(data["rms_multiple"])
@@ -373,7 +379,7 @@ def project(source, target, run):
                 parent_out.extend(result)
             tuple_src = src["BurstV32/threshold_coincidences"]; tuple_out = new_tree("BurstV32/threshold_coincidences", tuple_src)
             for data in tuple_src.iterate(library="np", step_size=STEP):
-                keep = data["rms_multiple"] >= 5
+                keep = np.ones(len(data["rms_multiple"]), dtype=bool) if r4 else data["rms_multiple"] >= 5
                 result = {k:v[keep].copy() for k,v in data.items()}
                 for field in ("first", "second", "third"): result[field] = remap(result[field], episode_map)
                 result["cluster"] = remap(result["cluster"], cluster_map)

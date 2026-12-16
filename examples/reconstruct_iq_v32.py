@@ -377,22 +377,26 @@ def write_extension(path, source, timing, meta, scale, models, args, catalogs, p
                 template_decay_multiples=float(args.template_decay_multiples),
                 psd_floor_relative_to_median=float(args.psd_floor_relative_to_median),
                 welch_nfft=int(args.welch_nfft)))
+        r4 = bool(getattr(args, "revision4", False))
+        schema_version = args.resolved_config.get("schema", "root-v32-production-3")
+        policy_id = args.resolved_config.get("output", {}).get("policy",
+                                                               "3.2-production-revision3")
+        archive_bin_hz = float(args.resolved_config.get("spectra", {}).get(
+            "archive_bin_hz", args.resolved_config.get("spectra", {}).get("mean_bin_hz", 10)))
         burst["schema"] = json.dumps(dict(
-            version="root-v32-production-3", policy="3.2-production-revision3", fs_hz=float(meta["fs_hz"]), modes=MODES,
+            version=schema_version, policy=policy_id, fs_hz=float(meta["fs_hz"]), modes=MODES,
             iq_convention=meta["iq_convention"], scale_v_per_count=scale.tolist(),
             channel_pairs=json.loads(meta["pairs_json"]), timing="received sample ordinal",
             spectral_psd=dict(
                 kind="mean_incoherent_bilateral_psd", unit="V^2/Hz",
                 input_grid_hz=float(args.revision3_psd_coverage["input_bin_hz"]),
-                bin_width_hz=float(args.resolved_config["spectra"]["mean_bin_hz"]),
+                bin_width_hz=archive_bin_hz,
                 complete_windows=int(args.revision3_psd_coverage["complete_windows"]),
                 samples_used=int(args.revision3_psd_coverage["samples_used"]),
                 samples_per_window=int(args.revision3_psd_coverage["samples_per_window"]),
                 frequency_first_hz=-float(meta["fs_hz"])/2,
-                frequency_last_hz=float(meta["fs_hz"])/2-
-                float(args.resolved_config["spectra"]["mean_bin_hz"]),
-                bin_count=int(round(float(meta["fs_hz"]) /
-                                    float(args.resolved_config["spectra"]["mean_bin_hz"]))),
+                frequency_last_hz=float(meta["fs_hz"])/2-archive_bin_hz,
+                bin_count=int(round(float(meta["fs_hz"]) / archive_bin_hz)),
                 normalization=dict(
                     fft="complex FFT divided by input window sample count",
                     power="absolute square before incoherent window mean",
@@ -401,11 +405,15 @@ def write_extension(path, source, timing, meta, scale, models, args, catalogs, p
                     storage_dtype=args.resolved_config["spectra"]["storage_dtype"])),
             raw_adler32=args.raw_adler32, trigger=args.trigger, dead_us=args.dead_us,
             pre_us=args.pre_us, post_us=args.post_us, coincidence_us=args.coincidence_us,
-            retention=list(getattr(args, "retain", RETENTION)), missing_snippet=NO_SNIPPET,
+            retention=( ["matched", "matched-only-waveforms", "threshold-catalogs-all"]
+                        if r4 else list(getattr(args, "retain", RETENTION))),
+            threshold_waveform_requests=(False if r4 else True), missing_snippet=NO_SNIPPET,
             waveform_source=("adaptive retained-interval store" if getattr(args, "adaptive_streaming", False)
                              else "candidate-adjacent decoded spool" if isinstance(spool, CandidateSpool)
                              else "decoded scratch spool" if spool is not None else "MIDAS replay"),
-            adaptive_selection_policy=("adaptive-causal-v1" if getattr(args, "adaptive_streaming", False) else None)))
+            adaptive_selection_policy=("adaptive-causal-v1" if getattr(args, "adaptive_streaming", False) else None),
+            spectral_archive=("native 1 Hz run-averaged rectangular PSD; 10 Hz and 305.17578125 Hz products are derived offline"
+                             if r4 else "Revision 3 archived PSD")))
         tree = burst.mktree("adc", {f"ch{i}": np.dtype("int16") for i in range(6)})
         profile["serialization_s"] += time.perf_counter()-begin
         if spool is not None:

@@ -255,7 +255,7 @@ def process(reader, odb, output, args, *, on_adc=None, on_adc_config=None):
             clipped = {m: np.zeros(2, dtype=np.int64) for m in pairs}
             if args.product == "compact":
                 compact = CompactSpectra(spectra, n, pairs, args)
-                if not getattr(args, "revision3", False):
+                if not getattr(args, "revision3", False) and not getattr(args, "revision4", False):
                     short = ShortSpectra(fs, pairs, args.compression, args.workers)
             for mode, (ci, cq) in pairs.items():
                 if compact is None:

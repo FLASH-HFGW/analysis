@@ -7,7 +7,7 @@ class Revision3Accumulator:
         self.fs=int(round(float(meta["fs_hz"])))
         self.scale=np.asarray(json.loads(meta["bor_settings_json"])["Channel_range_mV"],float)[:6]*(0.002/65535)
         self.pairs=json.loads(meta["pairs_json"]); self.config=config; self.run=int(run)
-        seed=int.from_bytes(hashlib.sha256((str(run)+":3.2-production-revision3").encode()).digest()[:8],"little")
+        seed=int.from_bytes(hashlib.sha256((str(run)+":3.2-production-revision4-adaptive-causal-v1").encode()).digest()[:8],"little")
         self.rng=np.random.default_rng(seed); self.count=0
         self.sum6=np.zeros(6,np.float64); self.outer=np.zeros((6,6),np.float64)
         self.sumz={m:0j for m in MODES}
@@ -30,14 +30,18 @@ class Revision3Accumulator:
         self.seg_first.setdefault(seg,int(start)); self.seg_max[seg]=max(self.seg_max.get(seg,0),stop)
         volts=words.astype(np.float64)*self.scale[:,None]; self.count+=n
         self.sum6+=volts.sum(axis=1); self.outer+=volts@volts.T
+        centered = {}
         for mi,m in enumerate(MODES):
-            ci,cq=self.pairs[m]; z=volts[ci]-1j*volts[cq]; self.sumz[m]+=z.sum()
+            ci,cq=self.pairs[m]; z=volts[ci]-1j*volts[cq]
             center=self.means.get(m,0j); ac=z-center
+            centered[m] = ac
+            self.sumz[m] += z.sum()
             self.iq[mi][0]+=np.histogram(volts[ci],np.linspace(-self.scale[ci]*32768,self.scale[ci]*32768,1025))[0]
             self.iq[mi][1]+=np.histogram(volts[cq],np.linspace(-self.scale[cq]*32768,self.scale[cq]*32768,1025))[0]
             self.ac[mi]+=np.histogram(np.abs(ac),np.linspace(0,max(self.scale[ci],self.scale[cq])*46341,1025))[0]
             self.phase[mi]+=np.histogram(np.angle(ac),np.linspace(-np.pi,np.pi,361))[0]
             lim=max(self.scale[ci],self.scale[cq])*32768; self.const[mi]+=np.histogram2d(ac.real,ac.imag,bins=256,range=[[-lim,lim],[-lim,lim]])[0].astype(np.int64)
+            self.means[m] = self.sumz[m] / self.count
         base=self.seg_first[seg]
         for sec in range(max(0,(start-base)//self.fs),(stop-base)//self.fs+1):
             key=(seg,sec); arr,random_start=self._candidate(seg,sec); lo=max(start,base+random_start); hi=min(stop,base+random_start+5000)
@@ -45,13 +49,14 @@ class Revision3Accumulator:
                 a,b=lo-(base+random_start),hi-(base+random_start)
                 arr[:,a:b]=words[:,lo-start:hi-start]
                 self.random_masks[key][a:b]=True
-        centered={m:(volts[self.pairs[m][0]]-1j*volts[self.pairs[m][1]])-self.means.get(m,0j) for m in MODES}
         for pi,(left,right) in enumerate((("TM010","TM011"),("TM010","TM012"),("TM011","TM012"))):
             valid=(np.abs(centered[left])>0)&(np.abs(centered[right])>0)
             self.phase_diff[pi]+=np.histogram(np.angle(centered[left][valid]*np.conj(centered[right][valid])),np.linspace(-np.pi,np.pi,361))[0]
     def finish(self,h5,thresholds=None,matched=None):
-        g=h5.require_group("revision3"); g.attrs["policy"]="3.2-production-revision3"; g.attrs["population"]="all valid ADC samples"; g.attrs["sample_count"]=self.count
-        g.attrs["axis_convention"]="I/Q original volts; AC amplitude and phase centered by global complex mean; phase [-pi,pi)"
+        g=h5.require_group("revision3"); g.attrs["policy"]="3.2-production-revision4-adaptive-causal-v1"; g.attrs["population"]="all valid ADC samples"; g.attrs["sample_count"]=self.count
+        g.attrs["axis_convention"]="I/Q original volts; AC amplitude and phase use the causal running complex mean; phase [-pi,pi)"
+        g.attrs["centering_policy"]="causal block-updated running mean; exact global scalar means/covariance are stored separately"
+        g.attrs["policy_version"]="3.2-production-revision4-adaptive-causal-v1"
         if not self.count: raise ValueError("Revision 3 accumulator received no samples")
         mean=self.sum6/self.count; g.create_dataset("adc_covariance_v2",data=self.outer/self.count-mean[:,None]*mean[None,:]); g.create_dataset("adc_mean_v",data=mean)
         for mi,m in enumerate(MODES):

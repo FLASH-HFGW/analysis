@@ -181,7 +181,7 @@ def baseline(source, path, args, callback, reference, *, on_adc_config=None):
                         product="compact", bin_hz=args.revision3_bin_hz, max_psd=False, band=[],
                         band_product="psd", compression=None, thresholds=[3., 5., 7.],
                         max_events=args.max_events, software_commit=args.software_commit,
-                        archive_midas_aux=args.max_events is None, workers=1, revision3=True)
+                        archive_midas_aux=args.max_events is None, workers=1, revision3=True, revision4=getattr(args, "revision4", False))
     with h5py.File(path, "w") as out:
         archive = Archive(out) if options.archive_midas_aux else None
         if archive is None:
@@ -216,7 +216,7 @@ def baseline(source, path, args, callback, reference, *, on_adc_config=None):
                 if reference is not None else unresolved)
             provenance = out.create_group("provenance")
             provenance.attrs.update(raw_url=args.raw_url, raw_size=meta["source_size_bytes"],
-                                    root_schema_version="3.1", software_commit=args.software_commit)
+                                    root_schema_version=str(getattr(args, "resolved_config", {}).get("schema", "root-v32-production-3")), software_commit=args.software_commit)
         return dict(quality)
 
 
@@ -362,10 +362,11 @@ def main():
     config, config_json, config_digest = load_config(args.config)
     if args.scratch_limit_gib is None:
         args.scratch_limit_gib = config["processing"]["max_scratch_gib"]
-    args.revision3_bin_hz = config["spectra"]["mean_bin_hz"]
+    args.revision3_bin_hz = config["spectra"].get("archive_bin_hz", config["spectra"].get("mean_bin_hz", 1))
     if not np.isfinite(args.scratch_limit_gib) or args.scratch_limit_gib <= 0:
         parser.error("config processing.max_scratch_gib or explicit scratch limit must be positive and finite")
     args.revision3 = True
+    args.revision4 = config["schema"] == "root-v32-production-4"
     args.adaptive_streaming = bool(config["processing"].get("adaptive_streaming", False))
     args.native_anomalies = bool(config["processing"].get("native_anomalies", True))
     args.template_decay_multiples = config["matched_filter"]["template_decay_multiples"]
@@ -415,9 +416,30 @@ def main():
                     else:
                         if adaptive is not None:
                             record_worker_phase("adaptive-streaming-reconstruction")
-                            quality = baseline(args.source, hdf, args, adaptive.consume, reference,
-                                               on_adc_config=adaptive.configure)
+                            accumulator_holder = []
+                            def configure_adaptive(pairs, scale, fs_hz, coordinates):
+                                adaptive.configure(pairs, scale, fs_hz, coordinates)
+                                meta_for_accumulator = {
+                                    "fs_hz": float(fs_hz),
+                                    "pairs_json": json.dumps(pairs),
+                                    "bor_settings_json": json.dumps({
+                                        "Channel_range_mV": (np.asarray(scale[:6], dtype=float) /
+                                                              (0.002 / 65535.0)).tolist()})}
+                                accumulator_holder.append(Revision3Accumulator(
+                                    meta_for_accumulator, config, int(config.get("run", 0))))
+                            def consume_adaptive(segment, start, words):
+                                adaptive.consume(segment, start, words)
+                                if len(accumulator_holder) != 1:
+                                    raise RuntimeError("adaptive accumulator was not configured before ADC callback")
+                                accumulator_holder[0].feed(segment, start, words)
+                            quality = baseline(args.source, hdf, args, consume_adaptive, reference,
+                                               on_adc_config=configure_adaptive)
+                            if len(accumulator_holder) != 1:
+                                raise RuntimeError("adaptive accumulator configuration was not observed exactly once")
+                            adaptive_accumulator = accumulator_holder[0]
                             threshold, matched, diagnostic, adaptive_store, adaptive_scale = adaptive.finish()
+                            with h5py.File(hdf, "a") as accumulated:
+                                adaptive_accumulator.finish(accumulated, threshold, matched)
                             adaptive_catalog = (threshold, matched, diagnostic, adaptive_scale)
                         else:
                             adc = DeferredADC(temp/"deferred.zst", int(args.scratch_limit_gib*2**30), args.deferred_codec)
@@ -499,8 +521,9 @@ def main():
                     tiers = threshold_association(temp, threshold, bounds, fs)
                     profile["coincidence_s"] = time.perf_counter()-phase
                     phase = time.perf_counter()
+                    interval_retention = ("matched",) if args.revision4 else args.retain
                     intervals, refs = retained_intervals(temp, threshold, matched, bounds, pre, post,
-                                                          args.retain, tags, coinc)
+                                                          interval_retention, tags, coinc)
                     if sum(hi-lo for _, lo, hi in intervals) >= sum(hi-lo for lo, hi in bounds.values()):
                         raise ValueError("waveform requests cover the entire acquisition")
                     finalize_s = time.perf_counter()-phase
@@ -511,7 +534,7 @@ def main():
                     phase = time.perf_counter()
                     validate_roundtrip(hdf, root)
                     count = validate_baseline(root, reference,
-                                              float(args.resolved_config["spectra"]["mean_bin_hz"]))
+                                              float(args.resolved_config["spectra"].get("archive_bin_hz", args.resolved_config["spectra"].get("mean_bin_hz", 1))))
                     baseline_check_s = time.perf_counter()-phase
                     record_worker_phase("burst-extension-serialization")
                     counts = write_extension(root, None, timing, meta, scale, models, args,

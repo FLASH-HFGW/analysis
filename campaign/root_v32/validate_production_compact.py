@@ -8,7 +8,8 @@ from pathlib import Path
 import numpy as np
 import uproot
 
-POLICY = "3.2-production-revision3-compact-v3-no-native-anomalies"
+POLICY = "3.2-production-revision4-adaptive-causal-v1"
+HISTORICAL_POLICY = "3.2-production-revision3-compact-v3-no-native-anomalies"
 STEP = 131072
 NATIVE_ANOMALIES = {
     "TM010/Anomalies/episodes", "TM011/Anomalies/episodes",
@@ -62,12 +63,13 @@ def remap(values, mapping):
     result[valid] = mapping[values[valid]]
     return result
 
-def make_maps(source):
+def make_maps(source, keep_all_thresholds=False):
     threshold = source["BurstV32/threshold"]
     keep_parts = []
     for data in threshold.iterate(["rms_multiple"], library="np",
                                   step_size=STEP):
-        keep_parts.append(data["rms_multiple"] >= 5)
+        keep_parts.append(np.ones(len(data["rms_multiple"]), dtype=bool) if keep_all_thresholds
+                         else data["rms_multiple"] >= 5)
     keep = np.concatenate(keep_parts)
     episode_map = np.full(len(keep), -1, dtype=np.int64)
     episode_map[keep] = np.arange(keep.sum())
@@ -91,18 +93,20 @@ def make_maps(source):
     mask_parts = []
     for data in clusters.iterate(["threshold_mask"], library="np",
                                  step_size=STEP):
-        mask_parts.append(data["threshold_mask"] & 6)
+        mask_parts.append(data["threshold_mask"] if keep_all_thresholds
+                         else data["threshold_mask"] & 6)
     cluster_mask = np.concatenate(mask_parts)
     cluster_map = np.full(len(cluster_mask), -1, dtype=np.int64)
     good = cluster_mask != 0
     cluster_map[good] = np.arange(good.sum())
     return keep, episode_map, tag_map, cluster_map, cluster_mask
 
-def snippet_map(source):
+def snippet_map(source, retain_threshold_waveforms=True):
     used = np.zeros(source["BurstV32/snippets"].num_entries, dtype=bool)
     for data in source["BurstV32/threshold"].iterate(
             ["rms_multiple", "snippet"], library="np", step_size=STEP):
-        use = (data["rms_multiple"] >= 5) & (data["snippet"] >= 0)
+        use = ((data["rms_multiple"] >= 5) & (data["snippet"] >= 0)
+               if retain_threshold_waveforms else np.zeros(len(data["snippet"]), dtype=bool))
         used[data["snippet"][use]] = True
     for data in source["BurstV32/matched"].iterate(
             ["snippet"], library="np", step_size=STEP):
@@ -367,10 +371,12 @@ def validate(source_path, output_path, official, run):
         output_objects = set(output.classnames(cycle=False))
         expected_output_objects(source_objects, output_objects)
 
+        old_schema = json.loads(str(source["BurstV32/schema"]))
+        r4 = old_schema.get("version") == "root-v32-production-4"
         keep, episode_map, tag_map, cluster_map, cluster_mask = make_maps(
-            source
+            source, keep_all_thresholds=r4
         )
-        snippet_mapping = snippet_map(source)
+        snippet_mapping = snippet_map(source, retain_threshold_waveforms=not r4)
 
         for name, kind in source.classnames(cycle=False).items():
             if name in SPECIAL or name in NATIVE_ANOMALIES:
@@ -380,10 +386,12 @@ def validate(source_path, output_path, official, run):
             if kind == "TObjString" and str(source[name]) != str(output[name]):
                 raise ValueError(f"unchanged object differs: {name}")
 
-        old_schema = json.loads(str(source["BurstV32/schema"]))
         schema = json.loads(str(output["BurstV32/schema"]))
-        if schema.get("version") != POLICY:
+        expected_policy = POLICY if r4 else HISTORICAL_POLICY
+        if schema.get("version") != expected_policy:
             raise ValueError("policy version mismatch")
+        if r4 and schema.get("threshold_waveform_requests") is not False:
+            raise ValueError("Revision 4 threshold waveform policy mismatch")
         if schema.get("three_rms_policy") is None:
             raise ValueError("three_rms_policy missing")
         if schema.get("native_v31_population_policy") != "excluded_stage2":
@@ -408,10 +416,11 @@ def validate(source_path, output_path, official, run):
         if float(schema["fs_hz"]) != float(old_schema["fs_hz"]):
             raise ValueError("fs_hz changed")
 
+        threshold_filter = (lambda x: np.ones(len(x["rms_multiple"]), dtype=bool)
+                            if r4 else lambda x: x["rms_multiple"] >= 5)
         compare_stream(
             expected(
-                source["BurstV32/threshold"],
-                lambda x: x["rms_multiple"] >= 5,
+                source["BurstV32/threshold"], threshold_filter,
                 (("snippet", snippet_mapping),),
             ),
             output["BurstV32/threshold"],
@@ -430,8 +439,9 @@ def validate(source_path, output_path, official, run):
             expected(
                 source["BurstV32/threshold_coincidences"],
                 lambda x: (
-                    (x["rms_multiple"] >= 5)
-                    & (remap(x["cluster"], cluster_map) >= 0)
+                    ((np.ones(len(x["rms_multiple"]), dtype=bool) if r4
+                      else x["rms_multiple"] >= 5)
+                     & (remap(x["cluster"], cluster_map) >= 0))
                 ),
                 (("first", episode_map), ("second", episode_map),
                  ("third", episode_map), ("cluster", cluster_map)),

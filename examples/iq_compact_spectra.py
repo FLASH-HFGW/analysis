@@ -26,6 +26,7 @@ class CompactSpectra:
         self.compression = args.compression
         self.first_hz = -(n // 2)
         self.revision3 = getattr(args, "revision3", False)
+        self.revision4 = getattr(args, "revision4", False)
         bin_hz = args.bin_hz
         self.starts = np.arange(0, n, bin_hz, dtype=np.int64)
         self.widths = np.diff(np.r_[self.starts, n])
@@ -50,7 +51,7 @@ class CompactSpectra:
         self.band_rows = {}
         for mode in modes:
             mode_group = group.create_group(mode)
-            if not self.revision3:
+            if not self.revision3 and not self.revision4:
                 self.window_rows[mode] = spectrum_rows(
                     mode_group, "window_psd", len(self.starts), "f4", "V^2/Hz", self.compression)
             else:
@@ -96,6 +97,18 @@ class CompactSpectra:
             mean = total / n_windows if n_windows else np.full_like(total, np.nan)
             if self.revision3:
                 mean = np.add.reduceat(mean, self.starts, dtype=np.float64) / self.widths
+            if self.revision4:
+                one = group.create_dataset("mean_psd", data=mean.astype(np.float32),
+                                           compression=self.compression)
+                one.attrs.update(unit="V^2/Hz", estimator="run-averaged bilateral 1 Hz PSD; complete rectangular one-second windows",
+                                 frequency_first_hz=float(self.first_hz), frequency_spacing_hz=1.0,
+                                 power_conserving=True, accumulation_dtype="float64")
+                if mode in self.maxima:
+                    peak = self.maxima[mode]
+                    if not n_windows:
+                        peak.fill(np.nan)
+                    group.create_dataset("max_psd", data=peak, compression=self.compression).attrs["unit"] = "V^2/Hz"
+                continue
             ten = group.create_dataset("mean_psd", data=mean.astype(np.float32),
                                       compression=self.compression)
             ten.attrs.update(unit="V^2/Hz", estimator="run-averaged bilateral PSD at 10 Hz bins")
