@@ -6,13 +6,13 @@
 
 The frequencies needed to derive physical IF centers were present in the acquisition BOR/ODB. The long-term analysis **did not read those VNA/LO fields to configure the filters**. It constructed the IQ signals from SPEC and used the command-line defaults:
 
-- [analyze_midas_iq_noise.py](../examples/analyze_midas_iq_noise.py), parser: `--band-centers-hz`, default `[0.,0.,0.]`.
+- analyze_midas_iq_noise.py (removed unrelated source; available in Git history), parser: `--band-centers-hz`, default `[0.,0.,0.]`.
 - `FilteredBandChecks.__init__`: each filter center is `args.band_centers_hz[mode]+offset`.
 - All 260 **prepared** scripts in `analysis-runtime/autoreco/Run2/noise_fullrange_v2_20261109/NNNNN/script.sh` omit the center option. The final campaign includes 248 HTC reconstructions and 12 reused HPC runs; 260 prepared scripts do not mean 260 executed HTC jobs.
-- [HPC launcher](../examples/hpc/noise_job.sh): likewise enables filtered bands without passing mode centers.
+- HPC launcher noise_job.sh (removed unrelated source; available in Git history): likewise enables filtered bands without passing mode centers.
 - The frozen sources match their production manifest SHA-256 entries. Existing HDF5 configurations confirm the actual centers `[0,0,0]`.
 
-The original [band documentation](iq_sidebands.md), introduced with commit `4244758` on 8 November, explicitly describes an exploratory survey about electronic zero, does not equate zero with resonance and leaves the physical centers to be defined. There is no documented automatic resonance-centering decision. Thus zero was an intentional *default for that diagnostic*, inherited by the launches, rather than a center derived from acquisition metadata. These products must not be described as resonance-centered noise measurements or as an isolated electronics-noise measurement.
+The original band documentation iq_sidebands.md (removed unrelated document; available in Git history), introduced with commit `4244758` on 8 November, explicitly describes an exploratory survey about electronic zero, does not equate zero with resonance and leaves the physical centers to be defined. There is no documented automatic resonance-centering decision. Thus zero was an intentional *default for that diagnostic*, inherited by the launches, rather than a center derived from acquisition metadata. These products must not be described as resonance-centered noise measurements or as an isolated electronics-noise measurement.
 
 ## 2. Direct BOR read and calibration-file comparison
 
@@ -84,7 +84,7 @@ The original run-680 v2 HDF5 was inspected in read-only mode. It contains:
 - actual per-band `center_hz` and `offset_hz`;
 - nominal scalar gain configuration and scientific moments/histograms.
 
-It **does not contain the BOR dump, the VNA mode-frequency fields or the LocalOscill LO variables**. The [analysis summary construction](../examples/analyze_midas_iq_noise.py) does not copy them, and the main analysis never reads the BOR to derive filter centers. The [HDF5 exporter](../examples/iq_noise_io.py) packages the provided analysis summary; it cannot restore omitted acquisition fields.
+It **does not contain the BOR dump, the VNA mode-frequency fields or the LocalOscill LO variables**. The analysis summary construction (removed unrelated source; available in Git history) does not copy them, and the main analysis never reads the BOR to derive filter centers. The HDF5 exporter (removed unrelated source; available in Git history) packages the provided analysis summary; it cannot restore omitted acquisition fields.
 
 Some relevant metadata had already been extracted **outside the HDF5s**: the later diagnostic `hardware.json` has all 260 LO summaries (same three frequency setpoints throughout), and the normalization audit saved selected run-680 ODB fields. These later JSON diagnostics are not evidence that the original filtering code consumed those values. VNA reference histories for all 260 runs have not been re-extracted in this audit.
 

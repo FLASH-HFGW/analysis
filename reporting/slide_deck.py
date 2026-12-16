@@ -2,9 +2,6 @@
 import json
 import math
 from pathlib import Path
-import sys
-DEPS=Path('/tmp/codex-pptx-deps')
-if DEPS.exists():sys.path.insert(0,str(DEPS))
 import matplotlib
 matplotlib.use('Agg')
 import matplotlib.pyplot as plt

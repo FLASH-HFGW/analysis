@@ -1,6 +1,6 @@
 # Run3 ROOT v3.1 — format, calibration and operational runbook
 
-This is the **canonical technical reference** for FLASH native ROOT v3.1 products. A short path index is retained in `docs/ROOT_V3_1_FORMAT.md` on the analysis branch for compatibility. For command-line inspection see [`examples/tool/README.md`](../examples/tool/README.md).
+This is the **canonical technical reference** for FLASH native ROOT v3.1 products. A short path index is retained in `docs/ROOT_V3_1_FORMAT.md` on the analysis branch for compatibility. For command-line inspection see the historical examples/tool/README.md source (available in Git history).
 
 ## MIDAS TWPA Run 1422 inventory
 
@@ -112,7 +112,7 @@ For activation, automatic migration in the existing cron and operational checks,
 
 ## Read-only CLI utilities
 
-Standalone tools are under [`examples/tool/`](../examples/tool/README.md), with historical command paths maintained as documented there.
+Standalone tools were historically under examples/tool/; those unrelated sources remain available in Git history, with command paths maintained as documented there.
 
 ```bash
 python examples/tool/print_window_fft.py /path/to/run01429_iq_v3.1.root

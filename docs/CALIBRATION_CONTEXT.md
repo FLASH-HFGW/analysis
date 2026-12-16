@@ -348,6 +348,10 @@ questionable), and unresolved operational applicability, routing,
 identifiability and absolute RF-to-ADC calibration.
 
 
+## Repository cleanup checkpoint - pre-cleanup commit b91bf7c31382f43d3e846222ed6d3d4151043b84
+
+The repository cleanup began from exact synchronized commit b91bf7c31382f43d3e846222ed6d3d4151043b84 on branch vna-calibration. The focused tree preserves VNA software, VNA-specific historical measurements and products, presentation material, ROOT/MIDAS readers, logbook dependency references, and external fitter provenance. Unrelated FLASH analysis sources and configuration were removed without rewriting Git history; they remain accessible through the original Git history and branches. The root entry point and operational tutorial now describe external paths, the CVMFS environment, and the known credential and reference-fitter exceptions. h5py 3.14.0 is available in development CVMFS, and the obsolete slide-deck temporary package fallback was removed; no CVMFS or scientific product was modified.
+
 ## Scientific output schema checkpoint — 16 December 2026
 
 The VNA reporting software now normalizes archived fit records into a stable
