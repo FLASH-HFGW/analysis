@@ -273,14 +273,43 @@ def expected_tags(source, keep, episode_map):
         ]
         yield result
 
-def expected_parents(source, keep, episode_map):
+def expected_parents(source, keep, episode_map, preserve_parent_refs=False):
+    threshold = source["BurstV32/threshold"]
+    threshold_count = threshold.num_entries
+    threshold_parts = {key: [] for key in ("mode", "segment", "rms_multiple")}
+    for chunk in threshold.iterate(tuple(threshold_parts), library="np", step_size=STEP):
+        for key in threshold_parts:
+            threshold_parts[key].append(chunk[key])
+    threshold_mode = np.concatenate(threshold_parts["mode"])
+    threshold_segment = np.concatenate(threshold_parts["segment"])
+    threshold_rms = np.concatenate(threshold_parts["rms_multiple"])
     for data in source["BurstV32/threshold_parents"].iterate(
             library="np", step_size=STEP):
-        use = keep[data["candidate"]]
+        candidates = data["candidate"]
+        parents = data["parent_3rms"]
+        if np.any((candidates < 0) | (candidates >= threshold_count)):
+            raise ValueError("threshold_parents candidate reference out of bounds")
+        valid_parent = parents >= 0
+        if np.any(parents[valid_parent] >= threshold_count):
+            raise ValueError("threshold_parents parent_3rms reference out of bounds")
+        if np.any(parents < -1):
+            raise ValueError("threshold_parents parent_3rms contains invalid negative reference")
+        if preserve_parent_refs and np.any(valid_parent):
+            parent_index = parents[valid_parent]
+            candidate_index = candidates[valid_parent]
+            if np.any(threshold_rms[parent_index] != 3):
+                raise ValueError("threshold_parents parent is not a 3-RMS episode")
+            if np.any(threshold_mode[parent_index] != threshold_mode[candidate_index]):
+                raise ValueError("threshold_parents parent mode mismatch")
+            if np.any(threshold_segment[parent_index] != threshold_segment[candidate_index]):
+                raise ValueError("threshold_parents parent segment mismatch")
+        use = keep[candidates]
         result = {key: value[use].copy() for key, value in data.items()}
         result["candidate"] = episode_map[result["candidate"]]
-        result["parent_3rms"] = np.full(
-            len(result["candidate"]), -1, dtype=np.int64
+        result["parent_3rms"] = (
+            remap(result["parent_3rms"], episode_map)
+            if preserve_parent_refs else
+            np.full(len(result["candidate"]), -1, dtype=np.int64)
         )
         yield result
 
@@ -449,7 +478,7 @@ def validate(source_path, output_path, official, run):
             output["BurstV32/threshold_coincidences"],
         )
         compare_stream(
-            expected_parents(source, keep, episode_map),
+            expected_parents(source, keep, episode_map, preserve_parent_refs=r4),
             output["BurstV32/threshold_parents"],
         )
         compare_stream(

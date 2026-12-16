@@ -13,7 +13,7 @@ sys.path.insert(0, str(repo / "campaign" / "root_v32"))
 from reconstruct_iq_v32_single import _r3_inventory_contract, _validate_r3_spectra
 from validate_revision3 import validate_filter_diagnostics, validate_psd
 from validate_production_compact import (
-    NATIVE_ANOMALIES, expected, expected_adc,
+    NATIVE_ANOMALIES, expected, expected_adc, expected_parents,
     expected_output_objects, expected_snippets,
 )
 from root_v32_config import validate as validate_config
@@ -192,6 +192,35 @@ class CompactValidatorContractTest(unittest.TestCase):
     def test_stage2_reader_reports_incompatibility_instead_of_fabricating_counts(self):
         with self.assertRaisesRegex(ValueError, "catalogs are absent"):
             require_native_anomalies({})
+
+
+    def test_revision4_parent_references_are_remapped_and_validated(self):
+        source = {
+            "BurstV32/threshold": ArrayTree({
+                "mode": np.array([0, 0, 1], dtype=np.int8),
+                "segment": np.array([2, 2, 3], dtype=np.int64),
+                "rms_multiple": np.array([3, 5, 3], dtype=np.int8),
+            }),
+            "BurstV32/threshold_parents": ArrayTree({
+                "candidate": np.array([1, 2], dtype=np.int64),
+                "parent_3rms": np.array([0, 2], dtype=np.int64),
+            }),
+        }
+        keep = np.array([True, True, True])
+        episode_map = np.array([4, 5, 6], dtype=np.int64)
+        rows = list(expected_parents(source, keep, episode_map,
+                                     preserve_parent_refs=True))
+        np.testing.assert_array_equal(rows[0]["candidate"], [5, 6])
+        np.testing.assert_array_equal(rows[0]["parent_3rms"], [4, 6])
+
+        invalid = dict(source)
+        invalid["BurstV32/threshold_parents"] = ArrayTree({
+            "candidate": np.array([1], dtype=np.int64),
+            "parent_3rms": np.array([1], dtype=np.int64),
+        })
+        with self.assertRaisesRegex(ValueError, "not a 3-RMS"):
+            list(expected_parents(invalid, keep, episode_map,
+                                  preserve_parent_refs=True))
 
 
 class Revision3ContractTest(unittest.TestCase):
