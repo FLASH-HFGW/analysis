@@ -41,6 +41,32 @@ are never committed. The reference fitter is external at
 hashes are recorded in rf-calibration/source_hashes.json there and must be
 checked before reproduction. The worktree is not modified here.
 
+## Single-session fit
+
+After sourcing the verified CVMFS environment, fit one complete S12/S21/S22
+triplet directly from the command line:
+
+    source reporting/vna_environment.sh development
+    python3 reporting/vna_fit.py --mode TM010 \
+      --s12 /path/to/S12cav_Mode1_YYYY-MM-DD_HH-MM-SS.txt \
+      --s21 /path/to/S21cav_Mode1_YYYY-MM-DD_HH-MM-SS.txt \
+      --s22 /path/to/S22cav_Mode1_YYYY-MM-DD_HH-MM-SS.txt
+
+The command validates the three 2,001-row traces and their identical frequency
+grid, then calls the existing adaptive.py and fitting.py implementation. It
+prints f0, Q0, QL, beta1, beta2, q22, linewidth, separately defined amplitude
+and energy decay times, chi2/ndof, status, flags and available formal errors.
+Use --reference PATH to select the hash-checked external reference fitter.
+Optional --plot FILE.png writes measured/fitted magnitudes and residuals;
+optional --json FILE.json writes the complete numerical result and provenance.
+Without either option, no output files are created.
+
+The reported linewidth is f0/QL. The amplitude decay time is QL/(pi f0),
+while the stored resonator energy decay time is QL/(2 pi f0); they differ by
+factor two and must not be conflated. The adaptive implementation exposes
+formal errors for f0 and QL; unavailable per-parameter errors are reported as
+unavailable rather than inferred.
+
 ## No-fit report reproduction
 
 To reproduce the archived baseline report without fitting, use the existing

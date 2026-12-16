@@ -5,6 +5,7 @@ its reproducible software and VNA-specific historical products.
 
 - [Scientific and operational overview](docs/VNA_CALIBRATION.md)
 - [Copy-and-paste tutorial](docs/VNA_TUTORIAL.md)
+- [Standalone single-session fitter](reporting/vna_fit.py)
 - [Phase B software](reporting/vna_phase_b/README.md)
 - [Phase C software](reporting/vna_phase_c/README.md)
 - [Historical presentation and products](reporting/vna_calibration_20261125/README.md)
