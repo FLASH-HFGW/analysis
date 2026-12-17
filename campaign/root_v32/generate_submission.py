@@ -3,13 +3,19 @@
 import argparse, hashlib, json, shutil
 from pathlib import Path
 from build_source_bundle import build
-from root_v32_config import load
+from root_v32_config import load, digest
 
 
-def write_job(repo, run, raw, output, config_path):
+def write_job(repo, run, raw, output, config_path, publication_mode="production"):
     config, _, config_digest = load(config_path)
     if config["schema"] != "root-v32-production-5":
         raise ValueError("submission generator requires Revision 5 configuration")
+    if publication_mode not in ("production", "validation_only"):
+        raise ValueError("unsupported publication mode")
+    resolved = dict(config)
+    resolved["run"] = int(run)
+    resolved_json = json.dumps(resolved, indent=2, sort_keys=True) + "\n"
+    resolved_digest = digest(resolved)
     output.mkdir(parents=True, exist_ok=False)
     bundle = output / "bundle"
     bundle.mkdir()
@@ -20,13 +26,14 @@ def write_job(repo, run, raw, output, config_path):
     if set(raw) != required:
         raise ValueError("raw manifest must contain exactly url, bytes, sha256 and adler32")
     run_manifest = {"run": int(run), "git_commit": commit, "source_bundle_sha256": source_sha,
-                    "raw": raw, "publication_mode": "production",
+                    "raw": raw, "publication_mode": publication_mode,
                     "resources": {"scratch_limit_gib": float(config["processing"]["max_scratch_gib"]),
                                   "disk_reserve_gib": float(config["resources"]["htcondor_disk_gib"]),
                                   "output_reserve_gib": 2.0},
-                    "config_sha256": config_digest}
+                    "config_sha256": config_digest, "run_config_sha256": resolved_digest,
+                    "config_file": "run-config.json"}
     (output / "job.json").write_text(json.dumps(run_manifest, indent=2, sort_keys=True)+"\n")
-    shutil.copy2(config_path, output / "run-config.json")
+    (output / "run-config.json").write_text(resolved_json, encoding="utf-8")
     canonical = config["output"]["canonical_name"].replace("NNNNN", f"{int(run):05d}")
     disk = int(config["resources"]["htcondor_disk_gib"])
     sub = f"""universe = vanilla
@@ -50,6 +57,7 @@ queue 1
     (output / f"run{int(run):05d}.sub").write_text(sub)
     (output / "manifest.json").write_text(json.dumps({"run": int(run), "commit": commit,
         "source_bundle_sha256": source_sha, "config_sha256": config_digest,
+        "run_config_sha256": resolved_digest, "publication_mode": publication_mode,
         "compact_name": canonical}, indent=2, sort_keys=True)+"\n")
     return commit, source_sha
 
@@ -61,7 +69,8 @@ def main():
     ap.add_argument("--raw-manifest", type=Path, required=True)
     ap.add_argument("--config", type=Path, required=True)
     ap.add_argument("--output", type=Path, required=True)
+    ap.add_argument("--publication-mode", choices=("production", "validation_only"), default="production")
     a=ap.parse_args()
-    commit, digest = write_job(a.repo.resolve(), a.run, json.loads(a.raw_manifest.read_text()), a.output.resolve(), a.config.resolve())
+    commit, digest = write_job(a.repo.resolve(), a.run, json.loads(a.raw_manifest.read_text()), a.output.resolve(), a.config.resolve(), a.publication_mode)
     print(json.dumps({"git_commit": commit, "source_bundle_sha256": digest}, sort_keys=True))
 if __name__ == "__main__": main()

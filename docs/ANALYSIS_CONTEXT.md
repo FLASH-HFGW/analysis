@@ -117,3 +117,16 @@ Verified focused tests: adaptive/configuration tests 12/12 OK; actual producer â
 The full relevant suite and source-bundle tests must be rerun with the personal CVMFS paths; the prior local attempt without those paths failed imports and is not a production result. Remaining work is configuration-consumption review, mocked worker/GFAL failure/collision coverage, final documentation review, selective commit and push. No real jobs are authorized by this task.
 
 Detailed specification: `docs/FLASH_ROOT_v3.2_proposta_rev5.md`; configuration mapping: `docs/ROOT_V32_REVISION5_CONFIG.md`; complete historical evidence: `docs/development/ROOT_V32_HISTORY.md`.
+
+
+## Revision 5 configuration/publication audit follow-up (2026-12-17)
+
+Corrected the active Revision 5 worker contract without changing scientific selection: the transferred `run-config.json` is authoritative, its canonical run-resolved SHA-256 is checked before RAW retrieval, the original and resolved configuration identities are recorded, and run/resource/digest mismatches fail closed. The generator now explicitly supports `production` and `validation_only`; the source configuration is no longer read as the worker runtime configuration.
+
+Configured CNAF storage is now explicit: endpoint `davs://xfer-archive.cr.cnaf.infn.it:8443`, RAW directory `flash/data/LNF`, and production directory `flash/analysis/autoreco/Run3/v3.2`. The generated Run 06753 destination is `davs://xfer-archive.cr.cnaf.infn.it:8443/flash/analysis/autoreco/Run3/v3.2/run06753_iq_v3.2.root`. Strict size/ADLER32 verification, atomic promotion and collision rejection remain active; local SHA-256 is kept distinct from remote ADLER32.
+
+Threshold coincidence aggregates now include an explicit RMS tier and calculate threshold-threshold counts independently per configured threshold; matched-involving rows use tier `-1`. Random interval annotations are derived from the actual threshold and matched catalogs, while exact six-channel int16 payload retention and one complete-second interval policy remain unchanged. The Revision 5 validator now compares preserved scientific TTrees/TObjStrings (including timing, PSD/statistics/calibration metadata) and validates random catalog offsets and payloads, in addition to retained event references.
+
+Verification: `campaign.root_v32.test_revision5_operational` **4/4 PASS**; combined focused suite (`test_revision5_contract`, synthetic E2E, operational, source bundle, compact projector, storage, validator and worker diagnostics) **44 PASS, 1 skipped**. Synthetic E2E ran default `[5,7,9]` and alternative `[4,6,8,10]`, with nonzero threshold/matched catalogs, exact ADC/random payloads, 1 Hz PSD and one-pass synthetic decoding. No real RAW, HTCondor job, GPFS publication or ROOT modification was performed.
+
+Next operational artifact is a dry, non-submitted Run 06753 submission directory generated from a clean committed snapshot. No real-data acceptance is claimed.

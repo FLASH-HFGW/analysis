@@ -73,6 +73,35 @@ def validation_command(native, compact, run):
     return [sys.executable, "source/campaign/root_v32/validate_production_compact.py",
             native, compact, "--run", str(run)]
 
+def load_authoritative_config(job, run, resources):
+    config_path = Path(job.get("config_file", "run-config.json"))
+    if not config_path.is_file():
+        raise ValueError(f"transferred configuration is missing: {config_path}")
+    sys.path.insert(0, str(Path("source/examples")))
+    from root_v32_config import load as load_config, digest
+    resolved_input, _, resolved_input_digest = load_config(config_path)
+    expected_original = job.get("config_sha256")
+    expected_resolved = job.get("run_config_sha256")
+    original_value = json.loads(json.dumps(resolved_input, sort_keys=True))
+    original_value.pop("run", None)
+    original_digest = digest(original_value)
+    if expected_original and original_digest != expected_original:
+        raise ValueError("original configuration digest mismatch")
+    if expected_resolved and resolved_input_digest != expected_resolved:
+        raise ValueError("run-resolved configuration digest mismatch")
+    if resolved_input.get("run") not in (None, int(run)):
+        raise ValueError("configuration run number mismatch")
+    resolved = json.loads(json.dumps(resolved_input, sort_keys=True))
+    resolved["run"] = int(run)
+    resolved_digest = digest(resolved)
+    expected_scratch = float(resources["scratch_limit_gib"])
+    expected_disk = float(resources["disk_reserve_gib"])
+    if expected_scratch != float(resolved["processing"]["max_scratch_gib"]):
+        raise ValueError("manifest scratch resource disagrees with configuration")
+    if expected_disk != float(resolved["resources"]["htcondor_disk_gib"]):
+        raise ValueError("manifest disk resource disagrees with configuration")
+    return resolved, {"path": str(config_path), "sha256": original_digest}, {"sha256": resolved_digest}
+
 
 def verify_compact_publication(destination, local, remote):
     """Normalize the supported storage receipt without claiming remote SHA-256."""
@@ -121,13 +150,11 @@ def main():
         raw = Path(f"run{run:05d}.mid.gz")
         native = diagnostics / f"run{run:05d}_iq_v3.2-revision3-native.root"
         compact = diagnostics / f"run{run:05d}_iq_v3.2.root"
-        config = Path("source/config/root_v32_production.json"); run_config = Path(f"run{run:05d}-config.json")
-        data = json.loads(config.read_text(encoding="utf-8")); data["run"] = run
-        sys.path.insert(0, str(Path("source/examples")))
-        from root_v32_config import load as load_config
-        if data["output"]["policy"] != POLICY or data.get("schema") != "root-v32-production-5" or data["processing"].get("native_anomalies") is not False: raise ValueError("wrong Revision 5 configuration")
+        run_config = Path(f"run{run:05d}-config.json")
+        data, original_config_identity, resolved_config_identity = load_authoritative_config(job, run, resources)
+        if data["output"]["policy"] != POLICY or data.get("schema") != "root-v32-production-5" or data["processing"].get("native_anomalies") is not False:
+            raise ValueError("wrong Revision 5 configuration")
         run_config.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n")
-        load_config(run_config)
         storage_cfg = data["storage"]
         output_cfg = data["output"]
         environment_cfg = data["environment"]
@@ -169,7 +196,7 @@ def main():
             published_compact = verify_compact_publication(
                 destination, local["compact"], remote)
             publication = "PASS"
-        receipt = {"run": run, "policy": POLICY, "config_sha256": sha256(run_config), "git_commit": job["git_commit"], "source_bundle_sha256": source_digest, "raw": raw_info, "local": local, "published_compact": published_compact, "stages": stages, "environment": json.loads((diagnostics / "environment.json").read_text()), "free_disk_before": free_before, "free_disk_after_publication": shutil.disk_usage(Path.cwd()).free, "validation": "PASS", "publication_mode": publication_mode, "publication": publication, "storage": {"endpoint": storage_cfg["endpoint"], "raw_directory": storage_cfg["raw_directory"], "production_directory": storage_cfg["production_directory"], "checksum": storage_cfg["checksum"], "retry_count": storage_cfg["retry_count"], "timeout_s": storage_cfg["timeout_s"]}}
+        receipt = {"run": run, "policy": POLICY, "config_sha256": resolved_config_identity["sha256"], "original_config_sha256": original_config_identity["sha256"], "run_config_sha256": resolved_config_identity["sha256"], "git_commit": job["git_commit"], "source_bundle_sha256": source_digest, "raw": raw_info, "local": local, "published_compact": published_compact, "stages": stages, "environment": json.loads((diagnostics / "environment.json").read_text()), "free_disk_before": free_before, "free_disk_after_publication": shutil.disk_usage(Path.cwd()).free, "validation": "PASS", "publication_mode": publication_mode, "publication": publication, "storage": {"endpoint": storage_cfg["endpoint"], "raw_directory": storage_cfg["raw_directory"], "production_directory": storage_cfg["production_directory"], "checksum": storage_cfg["checksum"], "retry_count": storage_cfg["retry_count"], "timeout_s": storage_cfg["timeout_s"]}}
         (diagnostics / "receipt.json").write_text(json.dumps(receipt, indent=2, sort_keys=True) + "\n")
         raw.unlink(); native.unlink()
     except Exception as error:

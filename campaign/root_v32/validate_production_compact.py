@@ -424,11 +424,53 @@ def validate_revision5(source, output, run):
             or policy.get("threshold_rms_multiples") != thresholds
             or policy.get("derived_catalogs") is not None and not str(policy.get("derived_catalogs")).startswith("not retained")):
         raise ValueError("Revision 5 provenance mismatch")
+    # Every non-retention object is part of the scientific preservation
+    # contract.  This covers PSD axes/values, Timing/PPS, statistics and
+    # calibration metadata instead of treating inventory equality as enough.
+    r5_special = {
+        "BurstV32/threshold", "BurstV32/matched", "BurstV32/snippets",
+        "BurstV32/adc", "BurstV32/cross_method",
+        "BurstV32/threshold_background", "BurstV32/threshold_aggregate",
+        "BurstV32/coincidence_aggregate", "BurstV32/schema", "BurstV32/policy",
+        "revision3/random_noise_catalog", "revision3/random_noise_adc",
+        "revision3/Attributes",
+    } | omitted | NATIVE_ANOMALIES
+    for name, kind in source.classnames(cycle=False).items():
+        if name in r5_special or name == "BurstV32":
+            continue
+        if kind == "TTree" and not same(source[name], output[name]):
+            raise ValueError(f"Revision 5 scientific object differs: {name}")
+        if kind == "TObjString" and str(source[name]) != str(output[name]):
+            raise ValueError(f"Revision 5 metadata differs: {name}")
+
     snippet_mapping = snippet_map(source, retain_threshold_waveforms=False)
     compare_stream(expected(source["BurstV32/threshold"], mappings=(("snippet", snippet_mapping),)), output["BurstV32/threshold"])
     compare_stream(expected(source["BurstV32/matched"], mappings=(("snippet", snippet_mapping),)), output["BurstV32/matched"])
     compare_stream(expected_snippets(source, snippet_mapping), output["BurstV32/snippets"])
     compare_stream(expected_adc(source, snippet_mapping), output["BurstV32/adc"])
+    # Random ADC is re-packed after complete-second filtering; verify payload
+    # and offsets, not merely the catalog row count.
+    random_cat = source["revision3/random_noise_catalog"].arrays(library="np")
+    random_out = output["revision3/random_noise_catalog"].arrays(library="np")
+    random_samples = int(json.loads(str(source["revision3/Attributes"]))["random_interval_samples"])
+    timing = source["Timing/digitizer_events"].arrays(library="np")
+    complete = []
+    for i in range(len(random_cat["segment"])):
+        candidates = ((timing["segment"] == random_cat["segment"][i]) & (timing["received_index"] <= random_cat["start"][i]) & (timing["received_index"] + timing["samples"] >= random_cat["stop"][i]))
+        complete.append(bool(np.any(candidates)) and int(random_cat["stop"][i] - random_cat["start"][i]) == random_samples)
+    complete = np.asarray(complete, dtype=bool)
+    if len(random_out["segment"]) != int(complete.sum()):
+        raise ValueError("random complete-second retention mismatch")
+    for key in random_cat:
+        expected_values = random_cat[key][complete].copy()
+        if key == "adc_offset": expected_values = np.arange(len(expected_values), dtype=np.int64) * random_samples
+        if not np.array_equal(random_out[key], expected_values):
+            raise ValueError(f"random catalog mismatch: {key}")
+    source_adc = source["revision3/random_noise_adc"].arrays(library="np")["value"]
+    output_adc = output["revision3/random_noise_adc"].arrays(library="np")["value"]
+    selected = np.concatenate([source_adc[i*random_samples:(i+1)*random_samples] for i, keep in enumerate(complete) if keep], axis=0) if complete.any() else source_adc[:0]
+    if not np.array_equal(output_adc, selected):
+        raise ValueError("random ADC payload mismatch")
     for name in ("BurstV32/cross_method", "BurstV32/threshold_background", "BurstV32/threshold_aggregate", "BurstV32/coincidence_aggregate"):
         if name in source_objects:
             if not same(source[name], output[name]):

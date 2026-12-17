@@ -10,7 +10,7 @@ import zlib
 
 ENDPOINT = "davs://xfer-archive.cr.cnaf.infn.it:8443"
 RAW = "flash/data/LNF"
-PRODUCTION = ENDPOINT + "/flash/analysis/autoreco/Run3"
+PRODUCTION = ENDPOINT + "/flash/analysis/autoreco/Run3/v3.2"
 PILOT = ENDPOINT + "/flash/analysis/autoreco/Run3-pilot"
 
 

@@ -18,6 +18,22 @@ if not isinstance(commit, str) or not re.fullmatch(r"[0-9a-f]{40}", commit):
 print(digest)
 PY
 )
+RUN_CONFIG_SHA=$(/usr/bin/python3.9 - "$JOB_JSON" <<'PYCFG0'
+import json, sys
+job=json.load(open(sys.argv[1], encoding="utf-8"))
+print(job.get("run_config_sha256", ""))
+PYCFG0
+)
+[[ -f run-config.json ]] || { echo "transferred run-config.json is missing" >&2; exit 1; }
+ACTUAL_CONFIG_SHA=$(/usr/bin/python3.9 - run-config.json <<'PYCFG1'
+import json, hashlib, sys
+c=json.load(open(sys.argv[1], encoding="utf-8"))
+raw=json.dumps(c, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode()
+print(hashlib.sha256(raw).hexdigest())
+PYCFG1
+)
+[[ "$ACTUAL_CONFIG_SHA" == "$RUN_CONFIG_SHA" ]] || { echo "run configuration SHA-256 mismatch: expected $RUN_CONFIG_SHA, got $ACTUAL_CONFIG_SHA" >&2; exit 1; }
+
 ACTUAL_SOURCE_SHA="$(sha256sum source.tar.gz | awk '{print $1}')"
 if [[ "$ACTUAL_SOURCE_SHA" != "$EXPECTED_SOURCE_SHA" ]]; then
   echo "source bundle SHA-256 mismatch: expected $EXPECTED_SOURCE_SHA, got $ACTUAL_SOURCE_SHA" >&2
@@ -33,7 +49,7 @@ for required in   source/examples/reconstruct_iq_v32_single.py   source/examples
 do
   [[ -f "$required" ]] || { echo "missing source bundle entry: $required" >&2; exit 1; }
 done
-mapfile -t CONFIG_ENV < <(/usr/bin/python3.9 - source/config/root_v32_production.json <<'PYCFG'
+mapfile -t CONFIG_ENV < <(/usr/bin/python3.9 - run-config.json <<'PYCFG'
 import json, sys
 c=json.load(open(sys.argv[1], encoding="utf-8"))
 for key in ("python", "cvmfs_python_path", "midas_path", "flash_library_path", "module", "certificate_dir"):

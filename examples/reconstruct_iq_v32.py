@@ -348,7 +348,7 @@ def write_extension(path, source, timing, meta, scale, models, args, catalogs, p
         tables.insert(2, ("threshold_aggregate", aggregate_rows,
                           "mode rms_multiple episodes above_samples duration_samples peak_sum_v peak_max_v live_time_s", 5, 3))
         tables.insert(3, ("coincidence_aggregate", getattr(args, "coincidence_aggregate", ()),
-                          "mode_a mode_b window_us left_method right_method count", 2, 1))
+                          "mode_a mode_b rms_multiple window_us left_method right_method count", 3, 1))
     counts = {}
     with uproot.update(path) as file:
         out_cfg = getattr(args, "resolved_config", {}).get("output", {})

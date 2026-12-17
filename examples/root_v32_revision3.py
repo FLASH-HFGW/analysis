@@ -68,6 +68,18 @@ class Revision3Accumulator:
             mg=g.require_group(m); mg.create_dataset("iq_histogram",data=self.iq[mi]); mg.create_dataset("ac_amplitude_histogram",data=self.ac[mi]); mg.create_dataset("phase_histogram",data=self.phase[mi]); mg.create_dataset("iq_constellation",data=self.const[mi])
         for i,name in enumerate(("TM010_TM011","TM010_TM012","TM011_TM012")): g.create_dataset("phase_difference_"+name,data=self.phase_diff[i])
         rows=[]; samples=[]
+        threshold_rows = list(thresholds) if thresholds is not None else []
+        matched_rows = list(matched) if matched is not None else []
+        def overlap_mask(start, stop):
+            mask = 0
+            for row in threshold_rows:
+                if int(row[0]) != int(seg) or int(row[4]) <= start or int(row[3]) >= stop:
+                    continue
+                try: bit = list(self.config["threshold"]["rms_multiples"]).index(int(row[2]))
+                except ValueError: continue
+                mask |= 1 << bit
+            matched_hit = any(int(row[0]) == int(seg) and int(row[2]) >= start and int(row[2]) < stop for row in matched_rows)
+            return mask, int(matched_hit)
         # The policy is one interval per complete acquisition second.  A
         # candidate in a partial final second may be fully captured, but is
         # still ineligible and must not be serialized.
@@ -83,11 +95,8 @@ class Revision3Accumulator:
                 i,q=self.pairs[m]; z=volts[i]-1j*volts[q]-self.means.get(m,0j)
                 rms.append(float(np.sqrt(np.mean(np.abs(z)**2))))
             if self.config.get("schema") == "root-v32-production-5":
-                mask = 0
-                for bit, multiple in enumerate(self.config["threshold"]["rms_multiples"]):
-                    if any(np.any(np.abs((volts[self.pairs[m][0]] - 1j*volts[self.pairs[m][1]]) - self.means.get(m, 0j)) > multiple * np.sqrt(self.sumabs2[m] / self.count)) for m in MODES):
-                        mask |= 1 << bit
-                rows.append((seg,start,start+self.random_samples,0,*rms,mask,0));
+                mask, matched_hit = overlap_mask(start, start+self.random_samples)
+                rows.append((seg,start,start+self.random_samples,0,*rms,mask,matched_hit));
             else:
                 rows.append((seg,start,start+self.random_samples,0,*rms,0,0,0,0))
             samples.append(arr.T)

@@ -64,6 +64,24 @@ def validate(c):
   if c["output"].get("policy") != POLICY: raise ValueError("Revision 5 policy mismatch")
   for section in ("resources","storage","environment"):
    if not isinstance(c[section], dict) or not c[section]: raise ValueError("missing "+section+" configuration")
+  env=c["environment"]
+  if type(env["threads"]) is not int or env["threads"] < 1 or env["python_no_user_site"] is not True:
+   raise ValueError("unsupported Python environment configuration")
+  if not all(isinstance(x, str) and x for x in env["required_modules"]):
+   raise ValueError("invalid required module list")
+  storage=c["storage"]
+  if storage["endpoint"] != "davs://xfer-archive.cr.cnaf.infn.it:8443" or storage["raw_directory"] != "flash/data/LNF" or storage["production_directory"] != "flash/analysis/autoreco/Run3/v3.2":
+   raise ValueError("unsupported CNAF storage configuration")
+  if type(storage["retry_count"]) is not int or storage["retry_count"] < 1 or float(storage["timeout_s"]) <= 0:
+   raise ValueError("invalid storage retry/timeout configuration")
+  out=c["output"]
+  if out["compression"] not in ("zstd", "zlib", "lz4", "none") or type(out["compression_level"]) is not int or out["compression_level"] < 0:
+   raise ValueError("unsupported ROOT compression configuration")
+  res=c["resources"]
+  for key in ("application_rss_limit_gib", "htcondor_memory_gib", "htcondor_disk_gib", "temporary_storage_limit_gib"):
+   if float(res[key]) <= 0: raise ValueError("invalid resource limit: "+key)
+  if float(res["application_rss_limit_gib"]) > float(c["processing"]["max_rss_gib"]):
+   raise ValueError("resource RSS limit exceeds processing limit")
 def load(path):
  c=json.loads(Path(path).read_text()); validate(c); return c,canonical_json(c),digest(c)
 def resolved(c,run,fs_hz,lo,software_commit):

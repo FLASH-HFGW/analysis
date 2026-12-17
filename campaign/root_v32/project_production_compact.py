@@ -325,7 +325,7 @@ def project_revision5(src, target, classes, schema, run):
             threshold_waveform_requests=False, retention=["matched-only", "configured-threshold-catalogs"]))
         dirs["BurstV32"]["policy"] = json.dumps({"policy": POLICY_R5, "run": run,
             "derived_catalogs": "not retained; reconstructable offline from primary catalogs",
-            "threshold_rms_multiples": schema.get("threshold_rms_multiples", [5, 7, 9])}, sort_keys=True)
+            "threshold_rms_multiples": schema["threshold_rms_multiples"]}, sort_keys=True)
     return {"policy": POLICY_R5, "source": str(src)}
 
 

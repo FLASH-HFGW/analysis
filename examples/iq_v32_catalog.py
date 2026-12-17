@@ -174,28 +174,39 @@ def direct_cross_method(directory, episodes, matched, width):
 
 
 def primary_coincidence_aggregate(episodes, matched, fs, windows_us):
-    """Count primary-catalog coincidences without retaining pair records."""
-    threshold = episodes.array(); hits = matched.array(); rows = []
-    sources = (("threshold", threshold), ("matched", hits))
-    for left_name, left in sources:
-        for right_name, right in sources:
-            if left_name > right_name:
-                continue
-            for window_us in windows_us:
-                width = round(float(window_us) * 1e-6 * fs)
-                for a in range(3):
-                    for b in range(a + 1, 3):
-                        count = 0
-                        for segment in np.intersect1d(np.unique(left["segment"]), np.unique(right["segment"])):
-                            la = np.flatnonzero((left["mode"] == a) & (left["segment"] == segment))
-                            rb = np.flatnonzero((right["mode"] == b) & (right["segment"] == segment))
-                            if len(la) and len(rb):
-                                times = np.sort(right["peak"][rb])
-                                count += int(sum(np.searchsorted(times, left["peak"][i] + width, side="right") - np.searchsorted(times, left["peak"][i] - width) for i in la))
-                        rows.append((a, b, float(window_us), 0 if left_name == "threshold" else 1,
-                                     0 if right_name == "threshold" else 1, count))
-    return rows
+    """Aggregate primary-catalog coincidences without mixing threshold tiers.
 
+    Threshold-threshold rows are counted independently for each configured RMS
+    multiple.  ``-1`` identifies matched-involving rows, for which no RMS tier
+    applies.  No individual association records are materialized.
+    """
+    threshold = episodes.array(); hits = matched.array(); rows = []
+    thresholds = tuple(sorted(set(int(x) for x in np.unique(threshold["cut"]))))
+    sources = (("threshold", threshold), ("matched", hits))
+    for left_index, (left_name, left) in enumerate(sources):
+        for right_name, right in sources[left_index:]:
+            if left_name == "threshold" and right_name == "threshold":
+                tiers = thresholds
+            else:
+                tiers = (-1,)
+            for tier in tiers:
+                left_t = left if tier < 0 or left_name != "threshold" else left[left["cut"] == tier]
+                right_t = right if tier < 0 or right_name != "threshold" else right[right["cut"] == tier]
+                for window_us in windows_us:
+                    width = max(1, round(float(window_us) * 1e-6 * fs))
+                    for mode_a in range(3):
+                        for mode_b in range(mode_a + 1, 3):
+                            count = 0
+                            for segment in np.intersect1d(np.unique(left_t["segment"]), np.unique(right_t["segment"])):
+                                la = left_t[(left_t["mode"] == mode_a) & (left_t["segment"] == segment)]
+                                rb = right_t[(right_t["mode"] == mode_b) & (right_t["segment"] == segment)]
+                                if len(la) and len(rb):
+                                    times = np.sort(rb["peak"])
+                                    count += int(sum(np.searchsorted(times, peak + width, side="right") - np.searchsorted(times, peak - width) for peak in la["peak"]))
+                            rows.append((mode_a, mode_b, tier, float(window_us),
+                                         0 if left_name == "threshold" else 1,
+                                         0 if right_name == "threshold" else 1, count))
+    return rows
 
 def threshold_association(directory, episodes, bounds, fs, primary_us=2):
     array = episodes.array()
