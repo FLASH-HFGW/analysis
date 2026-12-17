@@ -6,6 +6,9 @@ and four simultaneous jobs by default. Raw inputs and published noise products
 are never changed. Run `watch` in a persistent process; it resumes from state.
 """
 import argparse
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from collections import Counter
 from datetime import datetime, timezone
 import hashlib
@@ -15,6 +18,7 @@ import re
 import shutil
 import subprocess
 import time
+from campaign.htcondor_config import load as load_htcondor, submit_lines as htcondor_submit_lines, archive as archive_htcondor
 
 ROOT = Path(__file__).resolve().parents[1]
 RUNS = [680, 704, 727, 751, 774, 798, 821, 845, 868, 892, 915, 939]
@@ -109,7 +113,7 @@ export PYTHONUNBUFFERED=1
 export HFGW_NOISE_CVMFS_ONLY=1 HFGW_CVMFS_ROOT=/cvmfs/sft-flash.infn.it
 "$PYTHON" check_noise_environment.py
 export BEARER_TOKEN
-BEARER_TOKEN=$(jq -er '.access_token | select(type == "string" and length > 0)' "${_CONDOR_CREDS}/t1.use")
+BEARER_TOKEN=$(jq -er '.access_token | select(type == "string" and length > 0)' "${_CONDOR_CREDS}/${FLASH_HTCONDOR_CREDENTIAL_FILENAME}")
 echo "Download $RUN_NAME $(date -u +%FT%TZ)"
 gfal-copy "davs://xfer-archive.cr.cnaf.infn.it:8443/flash/data/LNF/${RUN_NAME}.mid.gz" "$WORKDIR/${RUN_NAME}.mid.gz"
 echo "Analysis $RUN_NAME $(date -u +%FT%TZ)"
@@ -122,6 +126,7 @@ echo "Complete $RUN_NAME $(date -u +%FT%TZ)"
         script = script.replace('--product-version v1','--product-version v2 --calibration noise_calibration.json')
     tag = campaign.name
     output.mkdir(parents=True, exist_ok=True)
+    htcondor, htcondor_sha = load_htcondor()
     preset = json.loads((ROOT / 'config/noise_temperature_pilot.json').read_text())
     manifest = dict(runs=runs, iq_sign=-1, tag=tag, output=str(output.resolve()), created_utc=now(),
                     product_version=product_version, gpfs_url=gpfs_url or preset['output_url'],
@@ -136,6 +141,7 @@ echo "Complete $RUN_NAME $(date -u +%FT%TZ)"
     for run in runs:
         directory = campaign / f'{run:05d}'
         directory.mkdir(exist_ok=True)
+        archive_htcondor(directory / 'htcondor-resolved.json', htcondor, htcondor_sha)
         (directory / 'script.sh').write_text(script)
         (directory / 'script.sh').chmod(0o755)
         transfer = ','.join('../sources/' + name for name in (*SOURCE_NAMES, 'noise_reference.json', 'check_noise_environment.py', *extra_sources))
@@ -151,11 +157,9 @@ priority = {priority}
 transfer_executable = Yes
 transfer_input_files = {transfer}
 transfer_output_files = results
-should_transfer_files = Yes
-when_to_transfer_output = ON_EXIT
+{htcondor_submit_lines(htcondor)}
 want_io_proxy = true
-use_oauth_services = t1
-t1_oauth_permissions = profile,email,openid,offline_access
++FlashHTCondorConfigSHA256 = "{htcondor_sha}"
 on_exit_hold = (ExitBySignal == True) || (ExitCode != 0)
 +JobBatchName = "{tag}"
 +NoisePilotRun = {run}

@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+from campaign.htcondor_config import load as load_htcondor, credential_filename
 import re
 import shutil
 import stat
@@ -43,7 +44,8 @@ class GfalArchive:
         os.environ.setdefault("X509_CERT_DIR", CERT_DIR)
         os.environ.setdefault("SSL_CERT_DIR", CERT_DIR)
         credential_dir = os.environ.get("_CONDOR_CREDS")
-        if not credential_dir or not (Path(credential_dir) / "t1.use").is_file():
+        settings, _ = load_htcondor()
+        if not credential_dir or not (Path(credential_dir) / credential_filename(settings)).is_file():
             raise ValueError("Run3 Tier-1 bearer credential is unavailable")
 
     @staticmethod

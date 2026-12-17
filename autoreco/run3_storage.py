@@ -7,6 +7,10 @@ import re
 import subprocess
 import uuid
 import zlib
+try:
+    from campaign.htcondor_config import load as load_htcondor, credential_filename
+except ImportError:
+    from htcondor_config import load as load_htcondor, credential_filename
 
 ENDPOINT = "davs://xfer-archive.cr.cnaf.infn.it:8443"
 RAW = "flash/data/LNF"
@@ -15,10 +19,11 @@ PILOT = ENDPOINT + "/flash/analysis/autoreco/Run3-pilot"
 
 
 def gfal(tool, *args, missing=False):
-    credentials = Path(os.environ["_CONDOR_CREDS"]) / "t1.use"
+    settings, _ = load_htcondor()
+    credentials = Path(os.environ["_CONDOR_CREDS"]) / credential_filename(settings)
     token = json.loads(credentials.read_text())["access_token"]
     if not isinstance(token, str) or not token:
-        raise ValueError("HTCondor t1 access token is unavailable")
+        raise ValueError("HTCondor configured access token is unavailable")
     retries = max(1, int(os.environ.get("R3_GFAL_RETRY_COUNT", "1")))
     timeout = float(os.environ.get("R3_GFAL_TIMEOUT_S", "3600"))
     last = None

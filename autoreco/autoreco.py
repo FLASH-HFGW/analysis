@@ -11,6 +11,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
+from campaign.htcondor_config import load as load_htcondor, submit_lines as htcondor_submit_lines, archive as archive_htcondor
+
 from googletool import (
     ensure_column,
     get_headers,
@@ -64,7 +66,7 @@ cat /proc/meminfo | egrep 'MemTotal|MemAvailable'
 echo '--- set packege e authorization token'
 export PYTHONPATH="${PACKAGE_PATH}:${MIDAS_PATH}:${FLLIB_PATH}:${PYTHONPATH:-}"
 # refresh token befor copy
-export BEARER_TOKEN="$(jq -r .access_token "${_CONDOR_CREDS}/t1.use")"
+export BEARER_TOKEN="$(jq -r .access_token "${_CONDOR_CREDS}/${FLASH_HTCONDOR_CREDENTIAL_FILENAME}")"
 # echo '-- debug print env:'
 # env
 
@@ -104,7 +106,7 @@ if python3 -c 'import sys; sys.exit(0 if float(sys.argv[1]) > 0 else 1)' "$9"; t
   mkdir -p fft_daily_pending
   mv "run$(printf '%05d' "$2")_fft_windows.zip" fft_daily_pending/
 else
-  export BEARER_TOKEN="$(jq -r .access_token "${_CONDOR_CREDS}/t1.use")"
+  export BEARER_TOKEN="$(jq -r .access_token "${_CONDOR_CREDS}/${FLASH_HTCONDOR_CREDENTIAL_FILENAME}")"
   for out_npz in run$(printf '%05d' "$2")*.npz; do
     gfal-copy -f -r "$out_npz" "davs://xfer-archive.cr.cnaf.infn.it:8443/$3/$out_npz"
   done
@@ -225,11 +227,13 @@ def build_htcondor_files(
         raise ValueError("nessun run da inserire nel submit file")
 
     generated_files: List[Tuple[Path, Path]] = []
+    htcondor, htcondor_sha = load_htcondor()
     for run_number in runs:
         run_dir = output_dir / f"{run_number:05d}"
         run_dir.mkdir(parents=True, exist_ok=True)
 
         generated_script = run_dir / "script.sh"
+        archive_htcondor(run_dir / "htcondor-resolved.json", htcondor, htcondor_sha)
         generated_submit = run_dir / "submit.sub"
         analysis_script_path = os.path.relpath(
             analysis_script,
@@ -262,11 +266,9 @@ request_cpus            = $(job_cpus)
 transfer_executable     = Yes
 transfer_input_files    = {','.join(transfer_inputs)}
 {output_directive}\
-should_transfer_files   = Yes
-when_to_transfer_output = ON_EXIT
+{htcondor_submit_lines(htcondor)}
 want_io_proxy           = true
-use_oauth_services      = t1
-t1_oauth_permissions    = profile,email,openid,offline_access
++FlashHTCondorConfigSHA256 = "{htcondor_sha}"
 queue
 """
         generated_submit.write_text(submit_content, encoding="utf-8")

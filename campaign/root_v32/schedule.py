@@ -10,7 +10,10 @@ import re
 import shutil
 import subprocess
 import time
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 import uuid
+from campaign.htcondor_config import load as load_htcondor, submit_lines as htcondor_submit_lines, archive as archive_htcondor
 
 HERE = Path(__file__).resolve().parent
 TAG = "FlashV32Attempt"
@@ -85,6 +88,9 @@ def prepare(directory, row, pilot, attempt, bundle, exclude_hosts=(), *, wavefor
         raise ValueError("Invalid bundle commit")
     exclude = "".join(f' && TARGET.Machine =!= "{host}"' for host in exclude_hosts)
     requirement = f"requirements = True{exclude}\n" if exclude else ""
+    repo = Path(__file__).resolve().parents[2]
+    htcondor, htcondor_sha = load_htcondor(repo / "config/htcondor.json")
+    archive_htcondor(directory / "htcondor-resolved.json", htcondor, htcondor_sha)
     (directory / "job.sub").write_text(f"""universe = vanilla
 executable = worker.sh
 arguments = {commit}
@@ -94,13 +100,11 @@ log = condor.log
 request_cpus = 1
 request_memory = 4GB
 request_disk = {disk}GB
-should_transfer_files = YES
-when_to_transfer_output = ON_EXIT
+{htcondor_submit_lines(htcondor)}
 max_transfer_output_mb = 4096
 transfer_input_files = source.tar.gz,job.json,run.json
 transfer_output_files = results
-use_oauth_services = t1
-t1_oauth_permissions = profile,iam,group,offline_access
++FlashHTCondorConfigSHA256 = "{htcondor_sha}"
 +FlashV32Attempt = "{attempt}"
 +FlashV32Staged = false
 +FlashV32Run = {row["run"]}

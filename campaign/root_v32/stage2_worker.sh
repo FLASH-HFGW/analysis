@@ -60,6 +60,7 @@ PYCFG
 PYTHON_BIN="${CONFIG_ENV[0]}"
 export PYTHONNOUSERSITE=1
 export X509_CERT_DIR="${CONFIG_ENV[5]}" SSL_CERT_DIR="${CONFIG_ENV[5]}"
+export FLASH_HTCONDOR_CONFIG="$PWD/source/config/htcondor.json"
 export PYTHONPATH="$PWD/source/examples:$PWD/source/campaign/root_v32:$PWD/source/autoreco:$PWD/source:${CONFIG_ENV[1]}:${CONFIG_ENV[2]}:${CONFIG_ENV[3]}"
 if ! command -v gfal-copy >/dev/null 2>&1; then
   source /etc/profile.d/modules.sh

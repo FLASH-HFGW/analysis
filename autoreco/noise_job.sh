@@ -46,7 +46,7 @@ command -v "$PYTHON"
 [[ -f "$REFERENCE" ]]
 [[ -n ${_CONDOR_CREDS:-} ]]
 export BEARER_TOKEN
-BEARER_TOKEN=$(jq -er '.access_token | select(type == "string" and length > 0)' "${_CONDOR_CREDS}/t1.use")
+BEARER_TOKEN=$(jq -er '.access_token | select(type == "string" and length > 0)' "${_CONDOR_CREDS}/${FLASH_HTCONDOR_CREDENTIAL_FILENAME}")
 echo "Starting $RUN_NAME on $(hostname) at $(date -u +%FT%TZ)"
 echo "[timing] download start $(date -u +%FT%TZ)"
 raw_url="davs://xfer-archive.cr.cnaf.infn.it:8443/${INPUT_PATH}/${RUN_NAME}.mid.gz"
@@ -87,7 +87,7 @@ if [[ "$REFERENCE" == iq_v3_job.json && "$OUTPUT_PATH" == pilot ]]; then
         --software-commit "$IQ_SIGN" --workers "$MODE_WORKERS" "${archive_args[@]}"
     if [[ -n "$publication" ]]; then
         rm -- "$WORKDIR/${RUN_NAME}.mid.gz"
-        BEARER_TOKEN=$(jq -er '.access_token | select(type == "string" and length > 0)' "${_CONDOR_CREDS}/t1.use")
+        BEARER_TOKEN=$(jq -er '.access_token | select(type == "string" and length > 0)' "${_CONDOR_CREDS}/${FLASH_HTCONDOR_CREDENTIAL_FILENAME}")
         if [[ ${#archive_args[@]} -gt 0 ]]; then
             "$PYTHON" iq_root_worker.py "$output_file" "$publication" "$RUN_NUMBER" "$raw_url"
             exit 0
@@ -111,7 +111,7 @@ fi
     --mode-workers "$MODE_WORKERS" --phase-lags 1 10 100 --h5-only --filtered-bands --product-version v1
 echo "[timing] analysis end / upload start $(date -u +%FT%TZ)"
 # Stessa pubblicazione dell'autoreco FFT, in una cartella dedicata al rumore.
-BEARER_TOKEN=$(jq -er '.access_token | select(type == "string" and length > 0)' "${_CONDOR_CREDS}/t1.use")
+BEARER_TOKEN=$(jq -er '.access_token | select(type == "string" and length > 0)' "${_CONDOR_CREDS}/${FLASH_HTCONDOR_CREDENTIAL_FILENAME}")
 REMOTE="davs://xfer-archive.cr.cnaf.infn.it:8443/${OUTPUT_PATH}"
 gfal-mkdir -p "$REMOTE"
 gfal-copy -K ADLER32 "$JOB_ROOT/${RUN_NAME}_noise.h5" "$REMOTE/${RUN_NAME}_noise_v1.h5"

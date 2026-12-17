@@ -2,6 +2,10 @@
 """Prepare, submit, recover and merge isolated HTCondor thermometer jobs."""
 
 import argparse
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from campaign.htcondor_config import load as load_htcondor, submit_lines as htcondor_submit_lines, archive as archive_htcondor
 from collections import Counter
 from datetime import datetime, timezone
 import fcntl
@@ -93,6 +97,7 @@ def validate_bundle(path, run):
 
 def prepare(campaign, start, stop, input_path='flash/data/LNF'):
     campaign = campaign.resolve()
+    htcondor, htcondor_sha = load_htcondor()
     campaign.mkdir(parents=True, exist_ok=True)
     manifest_path = campaign / 'campaign.json'
     if manifest_path.exists():
@@ -114,6 +119,7 @@ def prepare(campaign, start, stop, input_path='flash/data/LNF'):
     for run in range(start, stop + 1):
         directory = campaign / f'{run:05d}'
         directory.mkdir(exist_ok=True)
+        archive_htcondor(directory / 'htcondor-resolved.json', htcondor, htcondor_sha)
         shutil.copy2(source_dir / 'thermometers_job.sh', directory / 'script.sh')
         (directory / 'script.sh').chmod(0o755)
         (directory / 'submit.sub').write_text(f'''executable = script.sh
@@ -127,11 +133,9 @@ request_disk = 40GB
 transfer_executable = Yes
 transfer_input_files = ../sources/extract_thermometers.py,../sources/thermometers_batch.py
 transfer_output_files = results
-should_transfer_files = Yes
-when_to_transfer_output = ON_EXIT
+{htcondor_submit_lines(htcondor)}
 want_io_proxy = true
-use_oauth_services = t1
-t1_oauth_permissions = profile,email,openid,offline_access
++FlashHTCondorConfigSHA256 = "{htcondor_sha}"
 on_exit_hold = (ExitBySignal == True) || (ExitCode != 0)
 +JobBatchName = "{tag}"
 +ThermometerRun = {run}

@@ -33,7 +33,7 @@ if ! command -v gfal-copy >/dev/null 2>&1; then
     module load gfal/1.9.0
 fi
 export BEARER_TOKEN
-BEARER_TOKEN=$(jq -er '.access_token | select(type == "string" and length > 0)' "${_CONDOR_CREDS}/t1.use")
+BEARER_TOKEN=$(jq -er '.access_token | select(type == "string" and length > 0)' "${_CONDOR_CREDS}/${FLASH_HTCONDOR_CREDENTIAL_FILENAME}")
 echo "[download start] $RUN_NAME $(date -u +%FT%TZ)"
 gfal-copy "$REMOTE" "$WORKDIR/${RUN_NAME}.mid.gz"
 echo "[extraction start] $RUN_NAME $(date -u +%FT%TZ)"

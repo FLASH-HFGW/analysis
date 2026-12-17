@@ -12,6 +12,7 @@ import shutil
 import subprocess
 import sys
 from datetime import datetime, timezone
+from campaign.htcondor_config import load as load_htcondor, submit_lines as htcondor_submit_lines, archive as archive_htcondor
 
 ROOT=Path(__file__).resolve().parents[1]
 BASE=Path('/home/mazzitel/flash-data/analysis/autoreco/Run2/noise_continuous')
@@ -22,6 +23,7 @@ def write_state(path,state):
     tmp=path.with_suffix('.tmp');tmp.write_text(json.dumps(state,indent=2)+'\n');tmp.replace(path)
 
 def prepare(run):
+    htcondor, htcondor_sha = load_htcondor()
     directory=WORKBASE/'jobs'/f'{run:05d}';directory.mkdir(parents=True,exist_ok=True)
     state_path=directory/'repair_state.json'
     if state_path.exists():return directory,json.loads(state_path.read_text())
@@ -47,16 +49,17 @@ export MPLCONFIGDIR="$WORKDIR/matplotlib"
 export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 NUMEXPR_NUM_THREADS=1
 '''+env+'''
 export BEARER_TOKEN
-BEARER_TOKEN=$(jq -er '.access_token | select(type == "string" and length > 0)' "${_CONDOR_CREDS}/t1.use")
+BEARER_TOKEN=$(jq -er '.access_token | select(type == "string" and length > 0)' "${_CONDOR_CREDS}/${FLASH_HTCONDOR_CREDENTIAL_FILENAME}")
 gfal-copy "davs://xfer-archive.cr.cnaf.infn.it:8443/flash/data/LNF/${RUN_NAME}.mid.gz" "$WORKDIR/${RUN_NAME}.mid.gz"
 "$PYTHON" -u correct_iq_noise_continuity.py "${RUN_NAME}_noise.json" "$WORKDIR/${RUN_NAME}.mid.gz" --out-dir results
-BEARER_TOKEN=$(jq -er '.access_token | select(type == "string" and length > 0)' "${_CONDOR_CREDS}/t1.use")
+BEARER_TOKEN=$(jq -er '.access_token | select(type == "string" and length > 0)' "${_CONDOR_CREDS}/${FLASH_HTCONDOR_CREDENTIAL_FILENAME}")
 REMOTE=davs://xfer-archive.cr.cnaf.infn.it:8443/flash/analysis/autoreco/Run2/noise_by_run_continuous
 gfal-mkdir -p "$REMOTE"
 for suffix in _noise.npz _noise.png _noise_iq.png _noise.json; do
  gfal-copy -f "$JOB_ROOT/results/${RUN_NAME}${suffix}" "$REMOTE/${RUN_NAME}${suffix}"
 done
 '''
+    archive_htcondor(directory / 'htcondor-resolved.json', htcondor, htcondor_sha)
     (directory/'script.sh').write_text(script);(directory/'script.sh').chmod(0o755)
     (directory/'submit.sub').write_text(f'''executable = script.sh
 arguments = {run}
@@ -69,11 +72,9 @@ request_disk = 40GB
 transfer_executable = Yes
 transfer_input_files = {','.join(os.path.relpath(p,directory) for p in transfer)}
 transfer_output_files = results
-should_transfer_files = Yes
-when_to_transfer_output = ON_EXIT
+{htcondor_submit_lines(htcondor)}
 want_io_proxy = true
-use_oauth_services = t1
-t1_oauth_permissions = profile,email,openid,offline_access
++FlashHTCondorConfigSHA256 = "{htcondor_sha}"
 on_exit_hold = (ExitBySignal == True) || (ExitCode != 0)
 +JobBatchName = "noise-continuity-v2"
 queue

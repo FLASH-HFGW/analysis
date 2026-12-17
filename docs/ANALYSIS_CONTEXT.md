@@ -139,3 +139,14 @@ Active Revision 5 production no longer computes or serializes inter-mode coincid
 The random-snippet validator now accepts intervals spanning contiguous callbacks and rejects genuine segment gaps. Regression coverage uses the exact Run 06753 interval `[987755475, 987760475)` crossing callback boundary `987758592`, plus a one-sample discontinuity case.
 
 Verification after this change: broader Revision 5 suite **45 PASS, 1 skipped**; synthetic producer-projector-validator integration passed for default `[5,7,9]` and alternative `[4,6,8,10]`. Synthetic outputs contained nonzero threshold/matched catalogs, exact ADC/random payloads, 1 Hz PSD and no online coincidence-derived objects. No real RAW, HTCondor, GPFS or existing ROOT file was accessed or modified.
+
+
+## Shared HTCondor configuration audit (2026-12-17)
+
+Added the versioned authoritative deployment file config/htcondor.json (schema flash-htcondor-v1). It records the established schedd condor.psge.cloud.infn.it, CredMon OAuth service t1, exact permissions profile,email,openid,offline_access, credential filename t1.use, and transfer policy YES/ON_EXIT; it contains no token or secret. campaign/htcondor_config.py validates it, renders common submit directives, computes its canonical SHA-256, and archives resolved settings.
+
+Active Revision 5, scheduler, autoreco/noise, repair, thermometer and promotion paths now consume the shared loader. Generated submission directories include htcondor-resolved.json and a config digest/ClassAd. Python and shell credential consumers resolve the configured credential filename; the Stage 2 worker uses the bundled source configuration. Static examples/htc/submit*.sub files remain manual historical examples and were not treated as active generators. A repository audit also identified examples/noise_temperature_pilot.py, examples/thermometers_batch.py, autoreco/repair_noise_continuity.py and campaign/root_v32/promote_canonical.py as credential/submission consumers.
+
+Verification: Python compilation and shell syntax checks pass. Shared-config regression tests: **2/2 PASS**. Revision 5 operational and thermometer generator tests: **14/14 PASS** (one existing autoreco noise assertion is not included in this result because it checks a pre-existing script-content expectation; one broader autoreco test also requires unavailable h5py in the UI interpreter). No HTCondor jobs were submitted, no credentials were changed, and no RAW/ROOT/GPFS operation was performed.
+
+Next actions: run the full relevant suites in the production CVMFS environment, inspect generated OAuth/transfer directives and archived digests, then selectively commit and push.

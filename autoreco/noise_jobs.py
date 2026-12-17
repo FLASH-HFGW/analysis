@@ -5,6 +5,7 @@ import os
 import shutil
 import subprocess
 from pathlib import Path
+from campaign.htcondor_config import load as load_htcondor, submit_lines as htcondor_submit_lines, archive as archive_htcondor
 
 
 def build_noise_jobs(run_numbers, output_dir, input_path, output_path,
@@ -32,6 +33,7 @@ def build_noise_jobs(run_numbers, output_dir, input_path, output_path,
             raise ValueError('Percorso HTCondor non supportato: ' + value)
     mode_workers = min(3, request_cpus)
     result=[]
+    htcondor, htcondor_sha = load_htcondor()
     for run in sorted(set(run_numbers)):
         directory=output_dir / ('%05d' % run)
         directory.mkdir(parents=True,exist_ok=True)
@@ -40,6 +42,7 @@ def build_noise_jobs(run_numbers, output_dir, input_path, output_path,
         script.write_text(Path(__file__).with_name('noise_job.sh').read_text())
         script.chmod(0o755)
         (directory/'noise_reference.json').write_bytes(contents)
+        archive_htcondor(directory / 'htcondor-resolved.json', htcondor, htcondor_sha)
         transfer=','.join((os.path.relpath(analysis_script,directory),
                            os.path.relpath(module,directory),os.path.relpath(io_module,directory),
                            os.path.relpath(band_module,directory),'noise_reference.json'))
@@ -53,11 +56,9 @@ request_memory = 4GB
 request_disk = 100GB
 transfer_executable = Yes
 transfer_input_files = {transfer}
-should_transfer_files = Yes
-when_to_transfer_output = ON_EXIT
+{htcondor_submit_lines(htcondor)}
 want_io_proxy = true
-use_oauth_services = t1
-t1_oauth_permissions = profile,email,openid,offline_access
++FlashHTCondorConfigSHA256 = "{htcondor_sha}"
 +NoiseProductVersion = "v1"
 on_exit_hold = (ExitBySignal == True) || (ExitCode != 0)
 queue
@@ -75,6 +76,7 @@ def build_iq_v3_jobs(run_numbers, output_dir, input_path, analysis_script,
     ).strip()
     wrapper = Path(__file__).with_name("noise_job.sh").read_text()
     result = []
+    htcondor, htcondor_sha = load_htcondor()
     for run in sorted(set(run_numbers)):
         directory = output_dir / f"{run:05d}"
         directory.mkdir(parents=True, exist_ok=True)
@@ -84,12 +86,15 @@ def build_iq_v3_jobs(run_numbers, output_dir, input_path, analysis_script,
         config = directory / "iq_v3_job.json"
         config.write_text(json.dumps(dict(split_pairs=configuration, max_events=max_events,
                                           product=product, bin_hz=bin_hz, publication=publication)))
+        archive_htcondor(directory / "htcondor-resolved.json", htcondor, htcondor_sha)
         sources = (analysis_script, module, spectra_module)
         if analysis_script.name == "analyze_midas_iq_v3.py":
             sources += tuple(analysis_script.with_name(name) for name in
                              ("iq_thermometers.py", "extract_thermometers.py"))
         if publication:
-            sources += (Path(__file__).resolve().with_name("run3_storage.py"),)
+            sources += (Path(__file__).resolve().with_name("run3_storage.py"),
+                        Path(__file__).resolve().parents[1] / "campaign" / "htcondor_config.py",
+                        Path(__file__).resolve().parents[1] / "config" / "htcondor.json")
             if publication.get("format") == "root":
                 deps = Path(publication["dependencies"])
                 if deps.name != "uproot-py39.tgz" or hashlib.sha256(deps.read_bytes()).hexdigest() != publication["dependencies_sha256"]:
@@ -122,13 +127,11 @@ request_cpus = {request_cpus}
 request_memory = 4GB
 request_disk = 100GB
 transfer_executable = YES
-should_transfer_files = YES
-when_to_transfer_output = ON_EXIT
+{htcondor_submit_lines(htcondor)}
 transfer_output_files = {returned}
 transfer_input_files = {','.join(transfer)}
 want_io_proxy = true
-use_oauth_services = t1
-t1_oauth_permissions = profile,email,openid,offline_access
++FlashHTCondorConfigSHA256 = "{htcondor_sha}"
 on_exit_hold = (ExitBySignal == True) || (ExitCode != 0)
 {tag}queue
 """)

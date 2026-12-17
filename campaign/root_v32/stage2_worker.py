@@ -12,6 +12,7 @@ import sys
 import time
 
 from verify_source_bundle import verify_archive, verify_extracted
+from campaign.htcondor_config import load as load_htcondor, credential_filename
 
 POLICY = "3.2-production-revision5-configurable"
 MODES = ("TM010", "TM011", "TM012")
@@ -43,10 +44,11 @@ def timed(command, diagnostics, phase):
     return metrics
 
 def refresh_bearer():
-    credential = Path(os.environ["_CONDOR_CREDS"]) / "t1.use"
+    settings, _ = load_htcondor()
+    credential = Path(os.environ["_CONDOR_CREDS"]) / credential_filename(settings)
     token = json.loads(credential.read_text(encoding="utf-8")).get("access_token")
     if not isinstance(token, str) or not token:
-        raise RuntimeError("HTCondor t1 bearer credential is unavailable")
+        raise RuntimeError("HTCondor configured bearer credential is unavailable")
     os.environ["BEARER_TOKEN"] = token
 
 def environment():
