@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Source: . reporting/vna_environment.sh [development|production|PATH]
-set -euo pipefail
+# Keep the caller's shell options unchanged when sourced interactively.
+# Executable launchers set their own strict-mode options.
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
   echo "source this script: . reporting/vna_environment.sh [development|production|PATH]" >&2; exit 2
 fi

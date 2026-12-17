@@ -100,11 +100,14 @@ def snapshot_sqlite(path):
             row["state"] == "failed" or row["fit_status"] in ("questionable", "failed")
             or json.loads(row["quality_flags"] or "[]"))]
         pending = [dict(row) for row in con.execute(
-            "SELECT filename,path,mode,port,reason,details_json,first_seen,last_seen "
+            "SELECT filename,path,mode,port,reason,details_json,"
+            "first_seen AS first_seen_utc,last_seen AS last_seen_utc "
             "FROM pending_measurements ORDER BY filename")]
         for row in pending:
-            row["first_seen"] = utc_datetime(row["first_seen"])
-            row["last_seen"] = utc_datetime(row["last_seen"])
+            for column in ("first_seen_utc", "last_seen_utc"):
+                row[column] = utc_datetime(row[column])
+                if row[column] is None:
+                    raise ValueError(f"missing {column} for {row['filename']}")
         con.commit()
         return {
             "chronological_calibrations": chronological,
@@ -133,15 +136,27 @@ TABLE_COLUMNS = {
         "beta1", "beta2", "q22", "chi2_ndof", "fit_status", "quality_flags"),
     "pending_measurements": (
         "filename", "path", "mode", "port", "reason", "details_json",
-        "first_seen", "last_seen"),
+        "first_seen_utc", "last_seen_utc"),
 }
 
 
 def row_values(table, row):
-    return tuple(row.get(column) for column in TABLE_COLUMNS[table])
+    return tuple(row[column] for column in TABLE_COLUMNS[table])
+
+
+def validate_products(products):
+    """Validate the destination column contract before any database writes."""
+    if set(products) != set(TABLE_COLUMNS):
+        raise ValueError("publication products do not match the expected tables")
+    for table, rows in products.items():
+        for row in rows:
+            missing = set(TABLE_COLUMNS[table]) - row.keys()
+            if missing:
+                raise ValueError(f"{table}: missing columns {sorted(missing)}")
 
 
 def publish(config, products):
+    validate_products(products)
     try:
         import pymysql
     except ImportError as exc:
@@ -189,6 +204,7 @@ def main(argv=None):
     try:
         config = load_config(args.config.expanduser())
         products = snapshot_sqlite(config["sqlite"].get("database"))
+        validate_products(products)
         for table, rows in products.items():
             LOG.info("snapshot %s: %d records", table, len(rows))
         if args.dry_run:

@@ -13,9 +13,9 @@ write_timeout = 30
 lock_wait_timeout = 30
 
 [ssh]
-alias = flash01
+alias = flash01-vna
 identity_file = ~/.ssh/flash_psge
 local_host = 127.0.0.1
 local_port = 13306
-remote_mariadb_host = 127.0.0.1
+remote_mariadb_host = mariadb
 remote_mariadb_port = 3306

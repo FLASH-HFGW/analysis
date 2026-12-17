@@ -440,3 +440,20 @@ completed-session-only, and defaults to 30 days. Counters and anomaly/pending
 tables are database-wide; associations are temporal evidence, not verified
 operational applicability. No MariaDB connection, dashboard deployment, SSH
 connection, or publication cron activation has been performed.
+
+## First live publication attempt — 17 December 2026
+
+The operator initialized the four InnoDB tables in flash_vna on flash01 and
+verified the dedicated vna_publisher account restricted to the flash_sql
+subnet and SELECT/INSERT/UPDATE/DELETE on flash_vna. The global binary log
+remained enabled. The PSGE dry run reported 406 chronological sessions,
+23,784 run associations, 114 anomalies and 53 pending measurements.
+The first live attempt connected to MariaDB but failed with error 1054
+because the publisher used SQLite's first_seen/last_seen column names rather
+than the destination's first_seen_utc/last_seen_utc. The publisher's exception
+path rolls back the InnoDB transaction; actual remote row counts still need
+verification. The mapping is corrected in software, without a schema migration.
+The environment script no longer enables errexit/nounset/pipefail in a caller's
+interactive shell. The SSH configuration example now matches the deployed
+flash01-vna alias and internal mariadb endpoint. A successful live reload and
+Grafana datasource/dashboard deployment remain to be verified.
