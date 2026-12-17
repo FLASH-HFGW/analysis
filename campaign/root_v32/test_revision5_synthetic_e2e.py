@@ -75,7 +75,7 @@ class Revision5SyntheticE2ETest(unittest.TestCase):
                 self.assertGreater(f["BurstV32/matched"].num_entries,0)
                 self.assertEqual(f["revision3/random_noise_adc"]["value"].interpretation.numpy_dtype, np.dtype((np.int16,(6,))))
                 self.assertEqual(json.loads(str(f["BurstV32/schema"]))["threshold_rms_multiples"], thresholds)
-                names=set(f.classnames(cycle=False)); self.assertFalse(any("threshold_parents" in n or n.endswith("/tags") for n in names))
+                names=set(f.classnames(cycle=False)); self.assertFalse(any(any(x in n for x in ("threshold_parents", "/tags", "cross_method", "coincidence_aggregate", "threshold_background")) for n in names))
             self.assertGreater(result["matched"],0)
             self.assertGreater(result["threshold"],0)
             return result

@@ -264,7 +264,8 @@ def project_revision5(src, target, classes, schema, run):
     """Project a native Revision 5 file without materializing derived catalogs."""
     omitted = {"BurstV32/tags", "BurstV32/threshold_coincidences",
                "BurstV32/threshold_clusters", "BurstV32/threshold_parents",
-               "BurstV32/coincidences"}
+               "BurstV32/coincidences", "BurstV32/cross_method",
+               "BurstV32/threshold_background", "BurstV32/coincidence_aggregate"}
     with uproot.recreate(target, compression=src.file.compression) as out:
         dirs = {"": out}
         if "BurstV32" in classes:
@@ -299,10 +300,9 @@ def project_revision5(src, target, classes, schema, run):
             data["snippet"] = remap(data["snippet"], refs["map"])
             matched_out.extend(data)
         write_selected_snippets(src, dirs, refs["keep"])
-        for name in ("cross_method", "threshold_background", "threshold_aggregate", "coincidence_aggregate"):
-            path = "BurstV32/" + name
-            if path in classes:
-                write_copy(src[path], new_tree(path, src[path]))
+        # Revision 5 stores no online coincidence/association products.
+        if "BurstV32/threshold_aggregate" in classes:
+            write_copy(src["BurstV32/threshold_aggregate"], new_tree("BurstV32/threshold_aggregate", src["BurstV32/threshold_aggregate"]))
         random_catalog = src["revision3/random_noise_catalog"].arrays(library="np")
         timing = src["Timing/digitizer_events"].arrays(library="np")
         sample_rate = float(schema.get("fs_hz", 5_000_000))
@@ -322,9 +322,11 @@ def project_revision5(src, target, classes, schema, run):
         dirs["revision3"]["Attributes"] = json.dumps(attrs, sort_keys=True)
         dirs["BurstV32"]["schema"] = json.dumps(dict(schema, version=POLICY_R5,
             source_policy=schema.get("version"), derived_catalogs=False,
-            threshold_waveform_requests=False, retention=["matched-only", "configured-threshold-catalogs"]))
+            threshold_waveform_requests=False, retention=["matched-only", "configured-threshold-catalogs", "offline-coincidence-analysis"],
+            online_coincidence_analysis="not computed in production"))
         dirs["BurstV32"]["policy"] = json.dumps({"policy": POLICY_R5, "run": run,
             "derived_catalogs": "not retained; reconstructable offline from primary catalogs",
+            "online_coincidence_analysis": "not computed in production",
             "threshold_rms_multiples": schema["threshold_rms_multiples"]}, sort_keys=True)
     return {"policy": POLICY_R5, "source": str(src)}
 

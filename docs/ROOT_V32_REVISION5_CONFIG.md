@@ -7,7 +7,7 @@
 | `spectra` | baseline spectral options and resolved PSD provenance |
 | `threshold` | `AdaptiveStreamer`, `Episodes`, aggregate rows, overlap masks and producer retention |
 | `matched_filter` | `AdaptiveStreamer`, `ImpulseFilter` and model provenance |
-| `coincidences` | producer association width/background policy and provenance |
+| `offline_analysis` | offline coincidence/association policy; not consumed by production reconstruction |
 | `event_snippets` | six-channel snippet sizing/validation |
 | `noise_snippets` | random interval selection and provenance |
 | `histograms` | Revision 3 accumulator definitions |
@@ -27,7 +27,7 @@ Structural invariants remain explicit: six ADC channels, int16 waveform storage,
 | `spectra.*` | `examples/reconstruct_iq_v32_single.py:main`, `examples/analyze_midas_iq_v3.py:process`, `examples/iq_compact_spectra.py:CompactSpectra`, resolved schema provenance |
 | `threshold.rms_multiples`, `strict_exceedance`, `adaptive_noise_rejection_rms`, `waveform_retention`, centering/statistic policy | `examples/reconstruct_iq_v32_single.py:main`, `examples/iq_adaptive_stream.py:AdaptiveStreamer`, `examples/iq_burst_filter.py:Episodes`, `examples/root_v32_revision3.py:Revision3Accumulator`, `examples/reconstruct_iq_v32.py:write_extension` |
 | `matched_filter.*` | `examples/reconstruct_iq_v32_single.py:main`, `examples/iq_adaptive_stream.py:AdaptiveStreamer/_fit`, `examples/iq_burst_filter.py:ImpulseFilter` |
-| `coincidences.*` | `examples/reconstruct_iq_v32_single.py:main`, `examples/iq_v32_catalog.py:direct_cross_method/primary_coincidence_aggregate`, resolved provenance |
+| `offline_analysis.*` | Offline analysis tools only; active producer does not consume these values |
 | `event_snippets.*` | `examples/reconstruct_iq_v32_single.py:main`, `examples/iq_adaptive_stream.py:AdaptiveStreamer`, `examples/reconstruct_iq_v32.py:write_extension` |
 | `noise_snippets.*` | `examples/root_v32_revision3.py:Revision3Accumulator`, `campaign/root_v32/project_production_compact.py:project_revision5` |
 | `histograms.*` | `examples/root_v32_revision3.py:Revision3Accumulator` |

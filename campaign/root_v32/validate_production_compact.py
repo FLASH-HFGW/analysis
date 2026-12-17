@@ -396,12 +396,32 @@ def expected_output_objects(source_objects, output_objects):
         )
     return required
 
+def complete_random_mask(timing, catalog, fs_hz, interval_samples):
+    """Accept intervals spanning contiguous callbacks, reject real gaps."""
+    segments = np.asarray(timing["segment"]); received = np.asarray(timing["received_index"]); samples = np.asarray(timing["samples"])
+    bases = {}; complete = {}
+    for segment in np.unique(segments):
+        use = segments == segment; order = np.argsort(received[use], kind="stable")
+        starts = received[use][order]; lengths = samples[use][order]
+        if len(starts) > 1 and np.any(starts[1:] != starts[:-1] + lengths[:-1]):
+            raise ValueError(f"acquisition gap inside segment {int(segment)}")
+        base = int(starts.min()); bases[int(segment)] = base
+        complete[int(segment)] = (int(np.max(starts + lengths)) - base) // int(round(fs_hz))
+    keep = np.zeros(len(catalog["start"]), dtype=bool)
+    for i, (segment, start, stop) in enumerate(zip(catalog["segment"], catalog["start"], catalog["stop"])):
+        if int(stop) - int(start) != int(interval_samples):
+            raise ValueError("random interval length is not configured")
+        local = int(start) - bases[int(segment)]
+        keep[i] = 0 <= local and local // int(round(fs_hz)) < complete[int(segment)]
+    return keep
+
 def validate_revision5(source, output, run):
     source_objects = set(source.classnames(cycle=False))
     output_objects = set(output.classnames(cycle=False))
     omitted = {"BurstV32/tags", "BurstV32/threshold_coincidences",
                "BurstV32/threshold_clusters", "BurstV32/threshold_parents",
-               "BurstV32/coincidences"}
+               "BurstV32/coincidences", "BurstV32/cross_method",
+               "BurstV32/threshold_background", "BurstV32/coincidence_aggregate"}
     if output_objects & omitted:
         raise ValueError("Revision 5 derived catalog is present")
     expected_objects = (source_objects - omitted - NATIVE_ANOMALIES) | {"BurstV32/policy"}
@@ -421,6 +441,7 @@ def validate_revision5(source, output, run):
             raise ValueError("source threshold catalog contains an unconfigured threshold")
     policy = json.loads(str(output["BurstV32/policy"]))
     if (policy.get("policy") != POLICY_R5
+            or policy.get("online_coincidence_analysis") != "not computed in production"
             or policy.get("threshold_rms_multiples") != thresholds
             or policy.get("derived_catalogs") is not None and not str(policy.get("derived_catalogs")).startswith("not retained")):
         raise ValueError("Revision 5 provenance mismatch")
@@ -454,11 +475,7 @@ def validate_revision5(source, output, run):
     random_out = output["revision3/random_noise_catalog"].arrays(library="np")
     random_samples = int(json.loads(str(source["revision3/Attributes"]))["random_interval_samples"])
     timing = source["Timing/digitizer_events"].arrays(library="np")
-    complete = []
-    for i in range(len(random_cat["segment"])):
-        candidates = ((timing["segment"] == random_cat["segment"][i]) & (timing["received_index"] <= random_cat["start"][i]) & (timing["received_index"] + timing["samples"] >= random_cat["stop"][i]))
-        complete.append(bool(np.any(candidates)) and int(random_cat["stop"][i] - random_cat["start"][i]) == random_samples)
-    complete = np.asarray(complete, dtype=bool)
+    complete = complete_random_mask(timing, random_cat, 5_000_000, random_samples)
     if len(random_out["segment"]) != int(complete.sum()):
         raise ValueError("random complete-second retention mismatch")
     for key in random_cat:
@@ -471,10 +488,11 @@ def validate_revision5(source, output, run):
     selected = np.concatenate([source_adc[i*random_samples:(i+1)*random_samples] for i, keep in enumerate(complete) if keep], axis=0) if complete.any() else source_adc[:0]
     if not np.array_equal(output_adc, selected):
         raise ValueError("random ADC payload mismatch")
-    for name in ("BurstV32/cross_method", "BurstV32/threshold_background", "BurstV32/threshold_aggregate", "BurstV32/coincidence_aggregate"):
-        if name in source_objects:
-            if not same(source[name], output[name]):
-                raise ValueError(f"Revision 5 retained tree differs: {name}")
+    if "BurstV32/threshold_aggregate" in source_objects and not same(source["BurstV32/threshold_aggregate"], output["BurstV32/threshold_aggregate"]):
+        raise ValueError("Revision 5 threshold aggregate differs")
+    for name in ("BurstV32/cross_method", "BurstV32/threshold_background", "BurstV32/coincidence_aggregate"):
+        if name in output_objects:
+            raise ValueError(f"Revision 5 online coincidence product is present: {name}")
     matched_n = output["BurstV32/matched"].num_entries
     threshold_n = output["BurstV32/threshold"].num_entries
     if "BurstV32/cross_method" in output_objects:
@@ -487,7 +505,8 @@ def validate_revision5(source, output, run):
             "threshold": threshold_n, "matched": matched_n,
             "snippets": output["BurstV32/snippets"].num_entries,
             "adc": output["BurstV32/adc"].num_entries,
-            "aggregates": output["BurstV32/threshold_aggregate"].num_entries if "BurstV32/threshold_aggregate" in output_objects else 0}
+            "threshold_aggregates": output["BurstV32/threshold_aggregate"].num_entries if "BurstV32/threshold_aggregate" in output_objects else 0,
+            "online_coincidence_products": 0}
 
 
 def validate(source_path, output_path, official, run):

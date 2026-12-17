@@ -130,3 +130,12 @@ Threshold coincidence aggregates now include an explicit RMS tier and calculate 
 Verification: `campaign.root_v32.test_revision5_operational` **4/4 PASS**; combined focused suite (`test_revision5_contract`, synthetic E2E, operational, source bundle, compact projector, storage, validator and worker diagnostics) **44 PASS, 1 skipped**. Synthetic E2E ran default `[5,7,9]` and alternative `[4,6,8,10]`, with nonzero threshold/matched catalogs, exact ADC/random payloads, 1 Hz PSD and one-pass synthetic decoding. No real RAW, HTCondor job, GPFS publication or ROOT modification was performed.
 
 Dry submission verification completed from clean detached worktree commit `a6fb0f7b7809569df70148f52474889fd13ecab5`: `/tmp/root-v32-r5-dryrun-06753/`. It contains production-mode `job.json`, transferred `run-config.json` with run 6753, matching resolved digest `e09251a8f021ab82b0d68758bdbb36f0cb235f568c41fde5c3470ffafcd54c84`, source archive SHA-256 `b320e245520e4a734e58e16b0be35c2b339e2d86145f415ef4a5a05e98b334bf`, and no nested `source/source/` directory. No submit, RAW download or publication was performed. No real-data acceptance is claimed.
+
+
+## Revision 5 offline-coincidence production decision (2026-12-17)
+
+Active Revision 5 production no longer computes or serializes inter-mode coincidences, coincidence aggregates, triples, clusters, time-shift backgrounds or cross-method association catalogs. Primary threshold and matched catalogs remain complete and are the inputs for offline reconstruction. The former coincidence settings are now explicitly under `offline_analysis`; they are not consumed by production reconstruction. Historical Revision 3/4 paths remain available.
+
+The random-snippet validator now accepts intervals spanning contiguous callbacks and rejects genuine segment gaps. Regression coverage uses the exact Run 06753 interval `[987755475, 987760475)` crossing callback boundary `987758592`, plus a one-sample discontinuity case.
+
+Verification after this change: broader Revision 5 suite **45 PASS, 1 skipped**; synthetic producer-projector-validator integration passed for default `[5,7,9]` and alternative `[4,6,8,10]`. Synthetic outputs contained nonzero threshold/matched catalogs, exact ADC/random payloads, 1 Hz PSD and no online coincidence-derived objects. No real RAW, HTCondor, GPFS or existing ROOT file was accessed or modified.

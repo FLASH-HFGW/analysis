@@ -269,16 +269,17 @@ class AdaptiveStreamer:
             model._adaptive_carry = joined[-(model.radius + distance):].copy()
             model._adaptive_start = int(start + len(z) - len(model._adaptive_carry))
             self._update_state(mode, z, amp <= self.adaptive_noise_rejection_rms * rms)
-        width = round(self.args.coincidence_us * 1e-6 * self.fs)
-        for mi, peaks in enumerate(threshold_peaks):
-            for peak in peaks:
-                for oi in range(mi):
-                    for old in self.recent[oi]:
-                        if abs(peak - old) <= width:
-                            self._requests_for_peaks(segment, [peak, old])
-                self.recent[mi].append(peak)
-                while self.recent[mi] and peak - self.recent[mi][0] > width:
-                    self.recent[mi].popleft()
+        if self.config.get("schema") != "root-v32-production-5":
+            width = round(self.args.coincidence_us * 1e-6 * self.fs)
+            for mi, peaks in enumerate(threshold_peaks):
+                for peak in peaks:
+                    for oi in range(mi):
+                        for old in self.recent[oi]:
+                            if abs(peak - old) <= width:
+                                self._requests_for_peaks(segment, [peak, old])
+                    self.recent[mi].append(peak)
+                    while self.recent[mi] and peak - self.recent[mi][0] > width:
+                        self.recent[mi].popleft()
 
     def consume(self, segment, start, channels):
         if self.store is None:

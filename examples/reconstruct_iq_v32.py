@@ -335,10 +335,10 @@ def write_extension(path, source, timing, meta, scale, models, args, catalogs, p
          "segment mode rms_multiple start stop peak peak_v snippet", 6, 1),
         ("matched", with_refs(matched, refs[1]),
          "segment mode arrival snr amplitude_real_v amplitude_imag_v phase_rad neighbor_residual snippet", 3, 5),
-        ("cross_method", cross, ("segment mode threshold_candidate matched_candidate lag_samples"
-                                  if r5 else "segment mode threshold_tag matched_tag lag_samples"), 5, 0),
-        ("snippets", interval_rows(), "segment start stop adc_offset", 4, 0),
     ]
+    if not r5:
+        tables.append(("cross_method", cross, "segment mode threshold_tag matched_tag lag_samples", 5, 0))
+    tables.append(("snippets", interval_rows(), "segment start stop adc_offset", 4, 0))
     if not r5:
         tables[2:2] = [("tags", tags, "segment mode sample method candidate", 5, 0),
                        ("coincidences", coinc, "segment first second third span", 5, 0),
@@ -347,8 +347,7 @@ def write_extension(path, source, timing, meta, scale, models, args, catalogs, p
         aggregate_rows = getattr(args, "aggregate_rows", ())
         tables.insert(2, ("threshold_aggregate", aggregate_rows,
                           "mode rms_multiple episodes above_samples duration_samples peak_sum_v peak_max_v live_time_s", 5, 3))
-        tables.insert(3, ("coincidence_aggregate", getattr(args, "coincidence_aggregate", ()),
-                          "mode_a mode_b rms_multiple window_us left_method right_method count", 3, 1))
+
     counts = {}
     with uproot.update(path) as file:
         out_cfg = getattr(args, "resolved_config", {}).get("output", {})

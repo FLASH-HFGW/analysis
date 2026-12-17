@@ -22,7 +22,7 @@ from iq_candidate_spool import CandidateSpool
 from iq_midas_aux import Archive, CapturingReader
 from iq_noise_warm import chain_state, discover_predecessor, load_predecessor, record
 from iq_root import assert_equal_datasets, convert, load_root, validate_roundtrip
-from iq_v32_catalog import (association, direct_cross_method, primary_coincidence_aggregate, retained_intervals, threshold_association)
+from iq_v32_catalog import (association, retained_intervals, threshold_association)
 from iq_adaptive_stream import AdaptiveStreamer
 from root_v32_config import load as load_config, resolved as resolve_config, POLICY
 from root_v32_revision3 import Revision3Accumulator
@@ -384,7 +384,7 @@ def main():
     args.dead_us = config["matched_filter"]["local_max_radius_s"] * 1e6
     args.pre_us = config["event_snippets"]["pre_us"]
     args.post_us = config["event_snippets"]["post_us"]
-    args.coincidence_us = config["coincidences"]["primary_window_us"]
+    args.coincidence_us = (config.get("coincidences", {}).get("primary_window_us") if not args.revision5 else None)
     reference_file = uproot.open(args.reference) if args.reference else None
     try:
         reference = load_root(reference_file) if reference_file else None
@@ -525,13 +525,11 @@ def main():
                         threshold, matched, diagnostic, scale = catalog
                     bounds = segment_bounds(timing)
                     phase = time.perf_counter()
-                    record_worker_phase("catalog-association")
+                    record_worker_phase("catalog-finalization")
                     if args.revision5:
-                        # Revision 5 does not materialize redundant threshold-derived catalogs.
+                        # Coincidences, associations and time-shift backgrounds are
+                        # offline analyses; production retains only primary catalogs.
                         tags, coinc, bg, cross, tiers = [], [], [], [], None
-                        cross = direct_cross_method(temp, threshold, matched, round(args.coincidence_us * 1e-6 * fs))
-                        args.coincidence_aggregate = primary_coincidence_aggregate(
-                            threshold, matched, fs, config["coincidences"]["windows_us"])
                     else:
                         tags, coinc, bg, cross = association(temp, threshold, matched, bounds, fs, round(args.coincidence_us * 1e-6 * fs))
                         tiers = threshold_association(temp, threshold, bounds, fs)

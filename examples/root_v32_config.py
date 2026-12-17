@@ -8,18 +8,22 @@ SCHEMA="root-v32-production-5"
 def canonical_json(value): return json.dumps(value,sort_keys=True,separators=(",",":"),ensure_ascii=True)
 def digest(value): return hashlib.sha256(canonical_json(value).encode("utf-8")).hexdigest()
 def validate(c):
- r={"config_version","schema","spectra","threshold","matched_filter","coincidences","event_snippets","noise_snippets","histograms","vna_validation","output","processing","resources","storage","environment"}
+ r={"config_version","schema","spectra","threshold","matched_filter","event_snippets","noise_snippets","histograms","vna_validation","output","processing","resources","storage","environment","coincidences","offline_analysis"}
  m=r-set(c)
  if set(c)-r-{"run"}: raise ValueError("configuration has unknown sections: "+", ".join(sorted(set(c)-r)))
- if m: raise ValueError("configuration missing sections: "+", ".join(sorted(m)))
  if c["schema"] not in (SCHEMA_R4, SCHEMA): raise ValueError("unsupported configuration schema")
  r5 = c["schema"] == SCHEMA
+ required = set(r) - {"coincidences", "offline_analysis"} | ({"offline_analysis"} if r5 else {"coincidences"})
+ m=required-set(c)
+ if m: raise ValueError("configuration missing sections: "+", ".join(sorted(m)))
+ if not r5 and "offline_analysis" in c: raise ValueError("offline_analysis is Revision 5 only")
  if r5:
   allowed = {
    "spectra":{"accumulation_dtype","archive_bin_hz","bilateral","fft_window","mean_windows_seconds","remove_archived","sample_rate_hz","storage_dtype"},
    "threshold":{"rms_multiples","adaptive_noise_rejection_rms","global_centering","global_scalar_statistics","strict_exceedance","waveform_retention"},
    "matched_filter":{"decay_times_s","if_source","local_max_radius_s","psd_floor_relative_to_median","snr_threshold","template_decay_multiples","welch_detrending","welch_nfft","welch_overlap_fraction","welch_window"},
    "coincidences":{"background_epoch_s","background_shift_step_s","background_trials","primary_window_us","time_shift_stratum_s","time_shifts","windows_us"},
+   "offline_analysis":{"background_epoch_s","background_shift_step_s","background_trials","primary_window_us","time_shift_stratum_s","time_shifts","windows_us"},
    "event_snippets":{"channels","clip_to_segments","dtype","merge","post_us","pre_us"},
    "noise_snippets":{"duration_s","seed_policy","samples","seconds_per_interval","uniform_valid_starts"},
    "histograms":{"amplitude_ac_bins","constellation_bins","iq_bins","overflow","phase_bins","phase_convention","phase_difference_bins"},
@@ -30,6 +34,7 @@ def validate(c):
    "storage":{"authentication","checksum","endpoint","production_directory","raw_directory","retry_count","timeout_s"},
    "environment":{"certificate_dir","cvmfs_python_path","flash_library_path","midas_path","module","python","python_no_user_site","required_modules","threads"}}
   for section, keys in allowed.items():
+   if section not in c: continue
    if set(c[section]) != keys:
     raise ValueError(f"{section} has unknown or missing fields: {sorted(set(c[section]) ^ keys)}")
  if r5 and set(c["threshold"]) != {"rms_multiples","adaptive_noise_rejection_rms","global_centering","global_scalar_statistics","strict_exceedance","waveform_retention"}: raise ValueError("Revision 5 threshold schema mismatch")
@@ -50,8 +55,9 @@ def validate(c):
      or type(mf["welch_overlap_fraction"]) not in (int, float) or not math.isfinite(float(mf["welch_overlap_fraction"]))
      or not 0 <= float(mf["welch_overlap_fraction"]) < 1):
   raise ValueError("invalid matched-filter parameter type or range")
- if c["coincidences"]["primary_window_us"] not in c["coincidences"]["windows_us"] or c["coincidences"].get("background_trials", c["coincidences"].get("time_shifts")) != c["coincidences"].get("time_shifts"):
-  raise ValueError("invalid coincidence configuration")
+ offline = c["offline_analysis"] if r5 else c["coincidences"]
+ if offline["primary_window_us"] not in offline["windows_us"] or offline.get("background_trials", offline.get("time_shifts")) != offline.get("time_shifts"):
+  raise ValueError("invalid offline-analysis configuration")
  if c["event_snippets"]["channels"]!=6 or c["noise_snippets"]["samples"]<=0 or c["noise_snippets"]["seconds_per_interval"]!=1: raise ValueError("invalid ADC snippet configuration")
  if c["vna_validation"]["policy"]!="diagnostic_only" or not 0<=c["vna_validation"]["tau_relative_warning_fraction"]<1: raise ValueError("invalid VNA configuration")
  if not math.isfinite(float(c["processing"]["max_scratch_gib"])) or float(c["processing"]["max_scratch_gib"])<=0: raise ValueError("invalid processing.max_scratch_gib")

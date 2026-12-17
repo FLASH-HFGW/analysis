@@ -10,7 +10,7 @@ The authoritative configuration is `config/root_v32_production.json`, schema `ro
 
 One authoritative threshold list is `threshold.rms_multiples`, defaulting to `[5, 7, 9]` RMS and used for episode catalogs, counts, occupancy, aggregates, coincidence/background summaries and random-snippet overlap masks. The adaptive noise-rejection parameter remains an independent 3 RMS setting and is not an event threshold; matched-filter SNR defaults to 6. Threshold events never request ADC waveforms. ADC waveform retention is matched-only, with merged segment-clipped intervals and exact int16 samples.
 
-The default Revision 5 output does not retain `BurstV32/tags`, `BurstV32/threshold_coincidences`, `BurstV32/threshold_clusters`, `BurstV32/threshold_parents`, or `BurstV32/coincidences`. `BurstV32/cross_method` uses direct references to retained threshold and matched primary rows. These derived associations remain reconstructable offline from the retained primary catalogs and configuration; statistics-only thresholds are not reconstructable as individual events.
+The default Revision 5 output does not retain `BurstV32/tags`, `BurstV32/threshold_coincidences`, `BurstV32/threshold_clusters`, `BurstV32/threshold_parents`, or `BurstV32/coincidences`. No online cross-method, coincidence, cluster, parent, triple or time-shift products are computed or retained in active Revision 5; these analyses are reconstructed offline from primary catalogs and configuration. These derived associations remain reconstructable offline from the retained primary catalogs and configuration; statistics-only thresholds are not reconstructable as individual events.
 
 ## Operations
 

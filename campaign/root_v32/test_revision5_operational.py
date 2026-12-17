@@ -1,12 +1,14 @@
 import json
 import tempfile
 import unittest
+import numpy as np
 from pathlib import Path
 from unittest import mock
 
 from examples import root_v32_config
 from examples.iq_v32_catalog import Rows, EPISODE, MATCHED, primary_coincidence_aggregate
 from campaign.root_v32 import generate_submission, stage2_worker
+from campaign.root_v32.validate_production_compact import complete_random_mask
 
 
 class Revision5OperationalTest(unittest.TestCase):
@@ -43,6 +45,14 @@ class Revision5OperationalTest(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     stage2_worker.load_authoritative_config({"config_file":"run-config.json","config_sha256":root_v32_config.digest({k:v for k,v in config.items() if k != "run"}),"run_config_sha256":root_v32_config.digest(config)}, 6753, {"scratch_limit_gib":1,"disk_reserve_gib":80})
             finally: os.chdir(old)
+
+
+    def test_random_interval_may_span_contiguous_callbacks(self):
+        timing = {"segment": np.array([4,4,4]), "received_index": np.array([985000000,987758592,988758592]), "samples": np.array([2758592,1000000,1500000])}
+        catalog = {"segment": np.array([4]), "start": np.array([987755475]), "stop": np.array([987760475])}
+        self.assertTrue(bool(complete_random_mask(timing, catalog, 5_000_000, 5000)[0]))
+        timing["received_index"][1] += 1
+        with self.assertRaises(ValueError): complete_random_mask(timing, catalog, 5_000_000, 5000)
 
     def test_threshold_coincidences_keep_tiers_separate(self):
         with tempfile.TemporaryDirectory() as d:
