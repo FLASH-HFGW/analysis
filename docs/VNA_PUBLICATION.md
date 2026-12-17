@@ -65,5 +65,6 @@ defaults to 30 days. Time series show completed individual measurements with
 visible points and fixed colors: TM010 blue, TM011 orange, TM012 green.
 Counters and anomaly/pending tables are database-wide; scientific time series
 follow the selected time range, mode, and fit classification. Run associations
-are temporal evidence, not verified operational applicability. No dashboard or
-publication cron has been deployed or activated.
+are temporal evidence, not verified operational applicability. The operator confirmed the dashboard was imported and working on 17 December
+2026; the deployment-specific import JSON and datasource UID are documented
+in FLASH-HFGW/services, docs/PSGE.md. No new publication cron has been activated.

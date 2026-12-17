@@ -457,3 +457,7 @@ The environment script no longer enables errexit/nounset/pipefail in a caller's
 interactive shell. The SSH configuration example now matches the deployed
 flash01-vna alias and internal mariadb endpoint. A successful live reload and
 Grafana datasource/dashboard deployment remain to be verified.
+
+## Live VNA publication and Grafana acceptance — 17 December 2026
+
+The operator confirmed the corrected publisher succeeded against flash01, and the VNA dashboard and homepage navigation worked in Grafana. Flash01's read-only datasource was configured manually with its own restricted SQL account. See FLASH-HFGW/services commit 1f5b0b114719cf394ef62488b05f858bf5d45ab0 and docs/PSGE.md for deployed topology, credential boundaries and deployment-specific dashboard JSON. The previously reported 406/23784/114/53 counts are from a dry run; actual final SQL counts were not pasted in this checkpoint. The canonical dashboard remains in reporting/grafana; no scientific data or fitting code changed. No new cron activation was performed.
