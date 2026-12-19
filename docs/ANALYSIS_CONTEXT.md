@@ -1,6 +1,6 @@
 # FLASH ROOT v3.2 — Operational Checkpoint
 
-**Updated:** 2026-12-16 (Europe/Rome)
+**Updated:** 2026-12-19 (Europe/Rome)
 **Repository:** `/home/mazzitel/HFGW/analysis-v32`
 **Branch:** `experimental/root-v32`
 **Current committed snapshot:** `1d55e5b36ac2f9d4bc1178ee9b8cc348f856a569`
@@ -150,3 +150,24 @@ Active Revision 5, scheduler, autoreco/noise, repair, thermometer and promotion 
 Verification: Python compilation and shell syntax checks pass. Shared-config regression tests: **2/2 PASS**. Combined shared-config, Revision 5 operational and thermometer generator tests: **12/12 PASS** (one existing autoreco noise assertion is not included in this result because it checks a pre-existing script-content expectation; one broader autoreco test also requires unavailable h5py in the UI interpreter). No HTCondor jobs were submitted, no credentials were changed, and no RAW/ROOT/GPFS operation was performed.
 
 Next actions: run the full relevant suites in the production CVMFS environment, inspect generated OAuth/transfer directives and archived digests, then selectively commit and push.
+
+
+## Revision 5 production pilots and scientific inspector (2026-12-19)
+
+Revision 5 production successfully produced and published the final compact ROOT products for Runs 06753 and 06890. The production files are read-only analysis inputs:
+
+- Run 06753: `66,007,659` bytes, SHA-256 `63cb33d0e5b78500550dc48f84b1234c349e0887acbea8c7ed3773b40285e892`; 157,538 threshold rows and 132 matched candidates.
+- Run 06890: `66,359,327` bytes, SHA-256 `97ca6164a04d717e858b588abf499cf281d2fee3fb7debd8a3091491e6f43b7a`; 168,682 threshold rows and 248 matched candidates.
+
+Both files contain 5 MHz acquisition data, 209.7152 s acquisition live time, 209.0 s spectral exposure, 5,000,000-bin native bilateral 1 Hz PSDs per mode and 209 random snippets. Acquisition live time is derived from `Timing/digitizer_events.samples / fs`; spectral exposure is derived independently from `spectral_psd.samples_used / fs`. Event rates use acquisition live time. PPS/absolute UTC remains explicitly unanchored: the missing PPS records are a confirmed upstream DAQ block-boundary issue affecting 22 runs, including historical v3.1 files, and are not corrected by this analysis work.
+
+`examples/inspect_root_v32.py` now provides the focused scientific report workflow. The separate analysis configuration is `config/inspect_root_v32.json`; it controls display PSD rebins (10 Hz, 100 Hz and fs/16384), default ±500 kHz zoom, offline coordinate coincidence windows and matched-event detail count. Reports generated read-only on 2026-12-19:
+
+- Run 06753: [`report.html`](/tmp/flash-root-v32-analysis-20261219-final/run06753/report.html) (43 figures; 132 matched candidates; 2,219,892 KiB peak RSS in the first run, 880,408 KiB after display downsampling).
+- Run 06890: [`report.html`](/tmp/flash-root-v32-analysis-20261219-final/run06890/report.html) (43 figures; 248 matched candidates; 876,080 KiB peak RSS).
+
+The reports recover the six-channel ADC scale (`6.103608758678569e-05 V/count`), 5 MHz sampling, channel pairs `[0,1]`, `[2,3]`, `[4,5]`, `I-iQhardware`, embedded BOR/EOR/ODB, LO/TWPA and thermometer metadata, all three embedded VNA fit records, native PSD axes and stored histograms. VNA QL and decay times are labeled derived where supported; no VNA value changes production templates or event selection. Optional W/Hz, dBm/Hz and noise-temperature conversion remains disabled unless explicit resistance, gain and I/Q power-factor values are supplied in the analysis configuration.
+
+Representative report results: Run 06753 native PSD integrated RMS is 32.987 mV, 22.839 mV and 10.724 mV for TM010/TM011/TM012; Run 06890 is 32.592 mV, 23.062 mV and 9.742 mV. All native PSDs have 5,000,000 finite positive bins; 10 Hz, 100 Hz and 305.17578125 Hz rebins conserve integrated power to approximately 1.2e-15 relative error or better. The matched browser ranks all candidates and uses exact retained ADC offsets; offline coincidence summaries use segment/sample coordinates, never shared snippet IDs, and do not claim statistical significance.
+
+Focused inspector tests: `campaign.root_v32.test_inspect_root_v32`, **4/4 PASS**; `py_compile` and `git diff --check` PASS. No RAW, projection, publication, production ROOT or HTCondor operation was performed by the inspector. Existing production ROOT files and all prior diagnostic artifacts remain unchanged.

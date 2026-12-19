@@ -2,6 +2,7 @@
 """Read-only ROOT v3.2 scientific inventory, inspection and HTML report."""
 import argparse
 import base64
+import csv
 import hashlib
 import html
 import json
@@ -311,10 +312,19 @@ def mode_histograms(root, mode):
     return result
 
 
+def _display_series(x, y, limit=5000):
+    x, y = np.asarray(x), np.asarray(y)
+    if len(x) <= limit:
+        return x, y
+    indices = np.linspace(0, len(x) - 1, limit, dtype=np.int64)
+    return x[indices], y[indices]
+
+
 def savefig(path, title, xlabel, ylabel, x, y, *, log=False):
     if plt is None:
         return None
     fig, axis = plt.subplots(figsize=(8, 4.5))
+    x, y = _display_series(x, y)
     if log:
         axis.semilogy(x, np.maximum(y, np.finfo(float).tiny))
     else:
@@ -402,12 +412,170 @@ def rebin_density(freq, density, target_hz=305.0):
         raise ValueError("nonzero input PSD produced an all-zero rebinned PSD")
     return centres, values
 
+
+def load_analysis_config(path=None):
+    path = Path(path) if path else Path(__file__).resolve().parents[1] / "config" / "inspect_root_v32.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if data.get("schema") != "flash-root-v32-inspection-v1":
+        raise ValueError("unsupported inspection configuration schema")
+    psd = data.get("psd", {})
+    if any(float(x) <= 0 for x in psd.get("rebin_hz", [])):
+        raise ValueError("PSD rebin widths must be positive")
+    if float(psd.get("zoom_half_width_hz", 0)) <= 0:
+        raise ValueError("PSD zoom width must be positive")
+    physical = data.get("physical_conversion", {})
+    for key in ("resistance_ohm", "voltage_gain", "iq_power_factor"):
+        value = physical.get(key)
+        if value is not None and float(value) <= 0:
+            raise ValueError(f"{key} must be positive or null")
+    return data
+
+
+def vna_fit_audit(root):
+    """Decode all embedded mode-specific VNA fit records, without external files."""
+    rows = []
+    attrs = {}
+    if "Calibration/Attributes" in root:
+        try:
+            attrs = json.loads(text_object(root, "Calibration/Attributes") or "{}")
+            attrs = json.loads(attrs.get("odb_fields_json", "{}"))
+        except (TypeError, json.JSONDecodeError):
+            attrs = {}
+    bor = attrs.get("BOR", {})
+    eor = attrs.get("EOR", {})
+    for mode_index, mode in enumerate(MODES, 1):
+        path = f"/Equipment/VNA/Fit/Result_mode{mode_index}"
+        raw = bor.get(path) or eor.get(path)
+        record = {"mode": mode, "root_field": path, "source": "BOR" if bor.get(path) else ("EOR" if eor.get(path) else None)}
+        if raw is None:
+            record.update({"status": "unavailable", "reason": "embedded ODB fit record absent"})
+            rows.append(record)
+            continue
+        try:
+            fit = json.loads(raw) if isinstance(raw, str) else raw
+            params = {item.get("name"): item for item in fit.get("parameters", [])}
+            values = {}
+            for key in ("f0", "Q0", "beta1", "beta2"):
+                item = params.get(key, {})
+                values[key] = {"value": item.get("value"), "uncertainty": item.get("error"),
+                                "status": "measured" if item.get("value") is not None else "unavailable"}
+            f0, q0, b1, b2 = (values[k]["value"] for k in ("f0", "Q0", "beta1", "beta2"))
+            if all(x is not None for x in (f0, q0, b1, b2)) and 1.0 + b1 + b2 > 0:
+                ql = q0 / (1.0 + b1 + b2)
+                values["QL"] = {"value": ql, "uncertainty": None, "status": "derived",
+                                "formula": "Q0/(1+beta1+beta2)"}
+                values["tau_amplitude_s"] = {"value": ql / (np.pi * f0), "uncertainty": None,
+                                             "status": "derived", "formula": "QL/(pi*f0)"}
+                values["tau_energy_s"] = {"value": ql / (2.0 * np.pi * f0), "uncertainty": None,
+                                          "status": "derived", "formula": "QL/(2*pi*f0)"}
+            else:
+                values["QL"] = {"value": fit.get("loaded_q"), "uncertainty": None,
+                                "status": "measured" if fit.get("loaded_q") is not None else "unavailable"}
+                values["tau_amplitude_s"] = {"value": None, "uncertainty": None, "status": "unavailable"}
+                values["tau_energy_s"] = {"value": None, "uncertainty": None, "status": "unavailable"}
+            record.update({"status": "verified" if fit.get("valid", fit.get("ok")) else "invalid",
+                           "fit_ok": fit.get("ok"), "fit_valid": fit.get("valid"),
+                           "reduced_chi2": fit.get("reduced_chi2"), "fmin_hz": fit.get("fmin_hz"),
+                           "fmax_hz": fit.get("fmax_hz"), "parameters": values,
+                           "provenance": "embedded BOR/EOR ODB snapshot; VNA diagnostic-only"})
+        except (TypeError, ValueError, json.JSONDecodeError) as exc:
+            record.update({"status": "invalid", "error": str(exc)})
+        rows.append(record)
+    return rows
+
+
+def threshold_summary(root, fs_hz, live_time_s, configured_thresholds):
+    if "BurstV32/threshold" not in root:
+        return {"available": False}
+    tree = root["BurstV32/threshold"]
+    required = {"mode", "rms_multiple", "start", "stop", "peak_v"}
+    if not required.issubset(set(tree.keys())):
+        return {"available": False, "reason": "threshold tree lacks required scientific fields"}
+    data = tree.arrays(library="np")
+    result = {"available": True, "configured_thresholds": [int(x) for x in configured_thresholds],
+              "nested_episode_note": "Episode counts are catalog records; nested thresholds are not summed as independent physical events.",
+              "by_mode_threshold": {}}
+    for mode_index, mode in enumerate(MODES):
+        for threshold in configured_thresholds:
+            mask = (data["mode"] == mode_index) & (data["rms_multiple"] == int(threshold))
+            starts, stops = data["start"][mask], data["stop"][mask]
+            durations = (stops - starts).astype(np.float64) / float(fs_hz)
+            peaks = np.asarray(data["peak_v"][mask], dtype=float)
+            key = f"{mode}:{int(threshold)}"
+            result["by_mode_threshold"][key] = {
+                "episodes": int(mask.sum()), "rate_hz": float(mask.sum()) / float(live_time_s),
+                "above_samples": int(np.sum(stops - starts)),
+                "occupancy": float(np.sum(stops - starts)) / max(float(live_time_s * fs_hz), 1.0),
+                "duration_s": {"min": float(np.min(durations)) if len(durations) else None,
+                               "median": float(np.median(durations)) if len(durations) else None,
+                               "max": float(np.max(durations)) if len(durations) else None},
+                "peak_v": {"min": float(np.min(peaks)) if len(peaks) else None,
+                           "median": float(np.median(peaks)) if len(peaks) else None,
+                           "max": float(np.max(peaks)) if len(peaks) else None}}
+    return result
+
+
+def offline_coincidences(root, fs_hz, windows_us):
+    """Derive coordinate coincidences without snippet IDs or derived ROOT catalogs."""
+    if "BurstV32/threshold" not in root or "BurstV32/matched" not in root:
+        return {"available": False}
+    threshold = root["BurstV32/threshold"].arrays(library="np")
+    matched = root["BurstV32/matched"].arrays(library="np")
+    result = {"available": True, "windows_us": [float(x) for x in windows_us], "threshold_matched": {},
+              "matched_matched": {}, "method": "sorted segment/sample coordinate search; not statistical significance"}
+    for width_us in windows_us:
+        width = int(round(float(width_us) * fs_hz / 1e6))
+        tm = 0
+        mm = 0
+        for segment in np.unique(matched["segment"]):
+            mi = np.flatnonzero(matched["segment"] == segment)
+            ti = np.flatnonzero(threshold["segment"] == segment)
+            morder = mi[np.argsort(matched["arrival"][mi], kind="stable")]
+            torder = ti[np.argsort(threshold["peak"][ti], kind="stable")]
+            left = right = 0
+            for i in morder:
+                while left < len(torder) and threshold["peak"][torder[left]] < matched["arrival"][i] - width:
+                    left += 1
+                right = max(right, left)
+                while right < len(torder) and threshold["peak"][torder[right]] <= matched["arrival"][i] + width:
+                    right += 1
+                tm += max(0, right - left)
+            for pos, i in enumerate(morder):
+                j = pos + 1
+                while j < len(morder) and matched["arrival"][morder[j]] - matched["arrival"][i] <= width:
+                    if matched["mode"][morder[j]] != matched["mode"][i]:
+                        mm += 1
+                    j += 1
+        result["threshold_matched"][str(float(width_us))] = int(tm)
+        result["matched_matched"][str(float(width_us))] = int(mm)
+    return result
+
+
+def psd_calibration(power_v2, config, density_v2_per_hz=None):
+    conversion = config.get("physical_conversion", {})
+    resistance = conversion.get("resistance_ohm")
+    gain = conversion.get("voltage_gain")
+    iq_factor = conversion.get("iq_power_factor")
+    if resistance is None or gain is None or iq_factor is None:
+        return {"status": "unavailable", "adc_plane_power_v2": power_v2,
+                "reason": "resistance_ohm, voltage_gain and iq_power_factor must all be explicit"}
+    watts = power_v2 * float(iq_factor) / (float(gain) ** 2) / float(resistance)
+    result = {"status": "derived", "adc_plane_power_v2": power_v2, "power_w": watts,
+              "noise_temperature_k": watts / 1.380649e-23,
+              "formula": "P=V²*iq_power_factor/(gain²*R); T=P/kB"}
+    if density_v2_per_hz is not None:
+        density_w_per_hz = float(density_v2_per_hz) * float(iq_factor) / (float(gain) ** 2) / float(resistance)
+        result["density_w_per_hz"] = density_w_per_hz
+        result["density_dbm_per_hz"] = 10.0 * np.log10(max(density_w_per_hz, np.finfo(float).tiny) / 1e-3)
+    return result
+
 def save_three_mode_psd(path, spectra):
     if plt is None or not spectra:
         return None
     fig, axis = plt.subplots(figsize=(10, 5))
     for mode, (freq, value) in spectra.items():
-        axis.semilogy(freq / 1e6, np.maximum(value, np.finfo(float).tiny), label=mode)
+        display_freq, display_value = _display_series(freq / 1e6, value)
+        axis.semilogy(display_freq, np.maximum(display_value, np.finfo(float).tiny), label=mode)
     axis.set(title="Archived bilateral mean PSD — three-mode comparison",
              xlabel="signed frequency (MHz)", ylabel="V²/Hz at ADC plane")
     axis.grid(True, alpha=.25)
@@ -586,7 +754,7 @@ def matched_assessment(root, modes, fs_hz):
         "method_note": "Pairs are derived from retained matched arrivals with a 2 us window; same-snippet threshold associations use stored remapped snippet references. They are not substitutes for absent official coincidence/cross-method trees."
     }
 
-def selected_waveforms(root, event_indices, random_indices):
+def selected_waveforms(root, event_indices, random_indices, fs_hz=5_000_000.0):
     result = {"events": [], "random": []}
     matched_by_snippet = {}
     threshold_by_snippet = {}
@@ -615,8 +783,8 @@ def selected_waveforms(root, event_indices, random_indices):
             matrix = np.column_stack([channels[f"ch{i}"] for i in range(6)])
             result["events"].append({"index": index, "segment": int(rows["segment"][index]),
                 "start": int(rows["start"][index]), "stop": int(rows["stop"][index]),
-                "time_start_s": float(rows["start"][index]) / 5_000_000.0,
-                "time_stop_s": float(rows["stop"][index]) / 5_000_000.0,
+                "time_start_s": float(rows["start"][index]) / float(fs_hz),
+                "time_stop_s": float(rows["stop"][index]) / float(fs_hz),
                 "matched_candidates": matched_by_snippet.get(index, []),
                 "threshold_events": threshold_by_snippet.get(index, []),
                 "adc": matrix})
@@ -626,29 +794,42 @@ def selected_waveforms(root, event_indices, random_indices):
         for index in random_indices:
             if index < 0 or index >= len(catalog["start"]):
                 raise ValueError(f"random snippet index out of range: {index}")
-            lo, hi = index * 5000, (index + 1) * 5000
+            lo = int(catalog["adc_offset"][index])
+            length = int(catalog["stop"][index] - catalog["start"][index])
+            hi = lo + length
             data = adc["value"].array(entry_start=lo, entry_stop=hi, library="np")
             result["random"].append({"index": index, "segment": int(catalog["segment"][index]),
                 "start": int(catalog["start"][index]), "stop": int(catalog["stop"][index]),
-                "adc": np.asarray(data)})
+                "adc_offset": lo, "adc": np.asarray(data),
+                "time_start_s": float(catalog["start"][index]) / float(fs_hz),
+                "time_stop_s": float(catalog["stop"][index]) / float(fs_hz)})
     return result
 
 
 
-def _save_event_waveform(path, adc, title):
+def _save_event_waveform(path, adc, title, fs_hz=5_000_000.0, scales=None, volts_path=None):
     if plt is None:
         return None
     fig, axis = plt.subplots(figsize=(10, 4.8))
     for channel in range(adc.shape[1]):
-        axis.plot(np.arange(len(adc)) / 5_000_000.0 * 1e6, adc[:, channel], label=f"ch{channel}")
-    axis.set(title=title, xlabel="local time (µs)", ylabel="ADC counts")
+        axis.plot(np.arange(len(adc)) / float(fs_hz) * 1e6, adc[:, channel], label=f"ch{channel}")
+    axis.set(title=title + " — exact int16 samples", xlabel="local time (µs)", ylabel="ADC counts")
     axis.legend(ncol=3, fontsize=8)
     axis.grid(True, alpha=.25)
     fig.tight_layout(); fig.savefig(path, dpi=150); plt.close(fig)
-    return str(path)
+    result = str(path)
+    if volts_path is not None and scales is not None:
+        fig, axis = plt.subplots(figsize=(10, 4.8))
+        for channel in range(adc.shape[1]):
+            axis.plot(np.arange(len(adc)) / float(fs_hz) * 1e6,
+                      adc[:, channel].astype(float) * float(scales[channel]), label=f"ch{channel}")
+        axis.set(title=title + " — ADC-plane volts", xlabel="local time (µs)", ylabel="ADC volts")
+        axis.legend(ncol=3, fontsize=8); axis.grid(True, alpha=.25)
+        fig.tight_layout(); fig.savefig(volts_path, dpi=150); plt.close(fig)
+    return result
 
 
-def _save_event_complex(path, adc, mode, pairs, scales, mean):
+def _save_event_complex(path, adc, mode, pairs, scales, mean, fs_hz=5_000_000.0):
     if plt is None:
         return None
     i, q = pairs[mode]
@@ -666,7 +847,7 @@ def _save_event_complex(path, adc, mode, pairs, scales, mean):
     return str(path)
 
 
-def _save_event_fft(path, adc, mode, pairs, scales):
+def _save_event_fft(path, adc, mode, pairs, scales, fs_hz=5_000_000.0):
     if plt is None:
         return None, None
     i, q = pairs[mode]
@@ -674,14 +855,14 @@ def _save_event_fft(path, adc, mode, pairs, scales):
     n = len(z)
     window = np.hanning(n)
     spectrum = np.fft.fftshift(np.fft.fft(z * window))
-    freq = np.fft.fftshift(np.fft.fftfreq(n, 1 / 5_000_000.0))
-    power = np.abs(spectrum) ** 2 / (5_000_000.0 * np.sum(window ** 2))
+    freq = np.fft.fftshift(np.fft.fftfreq(n, 1 / float(fs_hz)))
+    power = np.abs(spectrum) ** 2 / (float(fs_hz) * np.sum(window ** 2))
     fig, axis = plt.subplots(figsize=(9, 4.5))
     axis.semilogy(freq / 1e6, np.maximum(power, np.finfo(float).tiny))
-    axis.set(title=f"{mode} local snippet spectrum — Hann, N={n}, Δf={5_000_000.0/n:.3f} Hz",
+    axis.set(title=f"{mode} local snippet spectrum — Hann, N={n}, Δf={float(fs_hz)/n:.3f} Hz",
              xlabel="local frequency (MHz)", ylabel="V²/Hz; local estimate")
     axis.grid(True, alpha=.25); fig.tight_layout(); fig.savefig(path, dpi=150); plt.close(fig)
-    return str(path), {"window": "Hann", "normalization": "|FFT(z·window)|²/(fs·sum(window²))", "samples": n, "resolution_hz": 5_000_000.0/n}
+    return str(path), {"window": "Hann", "normalization": "|FFT(z·window)|²/(fs·sum(window²))", "samples": n, "resolution_hz": float(fs_hz)/n}
 
 
 def matched_browser(root, output, schema, modes, top_n=12):
@@ -760,282 +941,241 @@ def matched_browser(root, output, schema, modes, top_n=12):
     (directory / "index.html").write_text("\n".join(table))
     return {"available": True, "count": count, "index": str(directory / "index.html"), "csv": str(directory / "matched_candidates.csv"), "detailed": detailed, "top_snr": float(matched["snr"][order[0]]) if count else None}
 
-def vna_comparison(audit_rows):
-    fit_rows = [row for row in audit_rows if row["parameter"].startswith("VNA fit result")]
-    mode_rows = [row for row in audit_rows if row["parameter"].endswith("frequency-chain coordinates")]
-    return {
-        "05003": {
-            "status": "available_in_compact_metadata",
-            "fit_records": [row["value"] for row in fit_rows],
-            "frequency_chain": {row["parameter"].split()[0]: row["value"] for row in mode_rows},
-            "source": "Calibration/Attributes embedded BOR ODB snapshot",
-        },
-        "06753": {
-            "status": "not_accessible_in_local_worktree_or_tmp",
-            "source": "No Run 06753 ROOT, ODB snapshot, acquisition metadata or fit record was found in the accessible repository/tmp scope.",
-            "fit_paths_requested": ["/Equipment/VNA/Fit/Result_mode1", "/Equipment/VNA/Fit/Result_mode2", "/Equipment/VNA/Fit/Result_mode3"],
-        },
-        "06890": {
-            "status": "not_accessible_in_local_worktree_or_tmp",
-            "source": "No Run 06890 ROOT, ODB snapshot, acquisition metadata or fit record was found in the accessible repository/tmp scope.",
-            "fit_paths_requested": ["/Equipment/VNA/Fit/Result_mode1", "/Equipment/VNA/Fit/Result_mode2", "/Equipment/VNA/Fit/Result_mode3"],
-        },
-        "interpretation": {
-            "QL": "not stored for 05003; any QL_derived field is conditional on QL=Q0/(1+beta1+beta2) and is not a measured replacement.",
-            "online_vna": "diagnostic-only; no matched-filter template, IF, threshold or event selection is changed."
-        }
-    }
+def vna_comparison(fits, other_fits=None, run=None, other_run=None):
+    result = {"run": run, "fits": fits,
+              "interpretation": {"QL": "derived as Q0/(1+beta1+beta2) only when all measured terms are present",
+                                  "tau_amplitude": "QL/(pi*f0)", "tau_energy": "QL/(2*pi*f0)",
+                                  "vna_role": "diagnostic-only; no production template or selection is changed"}}
+    if other_fits is not None:
+        result["comparison"] = {"run": other_run, "fits": other_fits}
+        result["mode_differences"] = {}
+        for left, right in zip(fits, other_fits):
+            mode = left.get("mode")
+            lp = left.get("parameters", {})
+            rp = right.get("parameters", {})
+            result["mode_differences"][mode] = {}
+            for key in ("f0", "Q0", "QL", "beta1", "beta2"):
+                lv = lp.get(key, {}).get("value")
+                rv = rp.get(key, {}).get("value")
+                result["mode_differences"][mode][key] = (float(lv) - float(rv) if lv is not None and rv is not None else None)
+    return result
+
+
+def _native_psd(root, mode, schema):
+    name = f"{mode}/Spectra/mean_psd"
+    if name not in root:
+        return None
+    values = np.asarray(root[name]["value"].array(library="np"), dtype=np.float64)
+    spectral = schema.get("spectral_psd", {})
+    first = spectral.get("frequency_first_hz")
+    spacing = spectral.get("bin_width_hz")
+    if first is None or spacing is None:
+        axes = root.get("Acquisition/SpectralAxes/Attributes")
+        if axes is not None:
+            try:
+                attrs = json.loads(text_object(root, "Acquisition/SpectralAxes/Attributes") or "{}")
+                first = attrs.get("frequency_first_hz", first)
+                spacing = attrs.get("frequency_spacing_hz", spacing)
+            except json.JSONDecodeError:
+                pass
+    spacing = float(spacing if spacing is not None else 1.0)
+    first = float(first if first is not None else -len(values) * spacing / 2.0)
+    return first + spacing * np.arange(len(values), dtype=np.float64), values, spacing
+
+
+def _window_rms_summary(root, mode):
+    name = f"{mode}/Statistics/windows"
+    if name not in root:
+        return {}
+    data = root[name].arrays(["rms_V", "ac_rms_V"], library="np")
+    result = {}
+    for key in ("rms_V", "ac_rms_V"):
+        values = np.asarray(data[key], dtype=float)
+        result[key] = {"windows": int(len(values)), "mean": float(np.mean(values)),
+                       "rms_of_windows": float(np.sqrt(np.mean(values * values))),
+                       "min": float(np.min(values)), "max": float(np.max(values))}
+    return result
+
+
+def _write_csv(path, rows):
+    if not rows:
+        return
+    fields = sorted({key for row in rows for key in row})
+    with Path(path).open("w", newline="") as stream:
+        writer = csv.DictWriter(stream, fieldnames=fields); writer.writeheader()
+        for row in rows:
+            writer.writerow({key: row.get(key, "") for key in fields})
+
+
+def scientific_comparison(root, other, modes, fs_hz, live_time_s, output):
+    left_schema = json.loads(text_object(root, "BurstV32/schema") or "{}")
+    right_schema = json.loads(text_object(other, "BurstV32/schema") or "{}")
+    left_thresholds = json.loads(text_object(root, "BurstV32/config_resolved_json") or "{}").get("threshold", {}).get("rms_multiples", [5, 7, 9])
+    right_thresholds = json.loads(text_object(other, "BurstV32/config_resolved_json") or "{}").get("threshold", {}).get("rms_multiples", [5, 7, 9])
+    left_live = float((json.loads(text_object(root, "BurstV32/policy") or "{}")).get("live_time_s", live_time_s))
+    right_live = float((json.loads(text_object(other, "BurstV32/policy") or "{}")).get("live_time_s", live_time_s))
+    left_threshold = threshold_summary(root, fs_hz, left_live, left_thresholds)
+    right_threshold = threshold_summary(other, fs_hz, right_live, right_thresholds)
+    result = {"threshold_rates": {"input": left_threshold, "comparison": right_threshold}, "modes": {}}
+    for mode in modes:
+        row = {"input": {}, "comparison": {}}
+        for label, handle, schema in (("input", root, left_schema), ("comparison", other, right_schema)):
+            psd = _native_psd(handle, mode, schema)
+            if psd is not None:
+                freq, value, spacing = psd
+                power = float(np.sum(value) * spacing)
+                row[label]["psd_power_v2"] = power
+                row[label]["psd_rms_v"] = float(np.sqrt(max(power, 0)))
+                row[label]["window_rms"] = _window_rms_summary(handle, mode)
+        if row["input"].get("psd_power_v2") is not None and row["comparison"].get("psd_power_v2") is not None:
+            row["relative_psd_power_difference"] = (row["comparison"]["psd_power_v2"] - row["input"]["psd_power_v2"]) / max(abs(row["input"]["psd_power_v2"]), np.finfo(float).tiny)
+        result["modes"][mode] = row
+        if plt is not None:
+            left = _native_psd(root, mode, left_schema); right = _native_psd(other, mode, right_schema)
+            if left and right:
+                fig, axes = plt.subplots(2, 1, figsize=(10, 7), sharex=True)
+                for axis, item, label in ((axes[0], left, "input"), (axes[0], right, "comparison")):
+                    x, y = _display_series(item[0] / 1e6, item[1], 5000); axis.semilogy(x, np.maximum(y, np.finfo(float).tiny), label=label)
+                axes[0].set_ylabel("V²/Hz"); axes[0].set_title(f"{mode} native 1 Hz bilateral PSD comparison"); axes[0].legend(); axes[0].grid(True, alpha=.25)
+                n = min(len(left[1]), len(right[1])); ratio = left[1][:n] / np.maximum(right[1][:n], np.finfo(float).tiny)
+                x, y = _display_series(left[0][:n] / 1e6, ratio, 5000); axes[1].plot(x, y); axes[1].set(xlabel="signed frequency (MHz)", ylabel="input/comparison PSD"); axes[1].grid(True, alpha=.25)
+                fig.tight_layout(); fig.savefig(output / f"{mode}_comparison_psd.png", dpi=140); plt.close(fig)
+                result["modes"][mode]["comparison_plot"] = str(output / f"{mode}_comparison_psd.png")
+    for label, handle, live in (("input", root, left_live), ("comparison", other, right_live)):
+        if "BurstV32/matched" in handle:
+            data = handle["BurstV32/matched"]["snr"].array(library="np")
+            result.setdefault("matched", {})[label] = {"count": int(len(data)), "rate_hz": float(len(data))/live, "snr_median": float(np.median(data)) if len(data) else None, "snr_max": float(np.max(data)) if len(data) else None}
+    return result
+
 
 def figure_caption(name, summary):
     stem = Path(name).stem
     if "mean_psd_rebinned" in stem:
-        return "Archived full-run bilateral mean PSD density from 10 Hz bins, overlap-weighted to exactly fs/16384 = 305.17578125 Hz; integrated power is checked before and after rebinning. This is not a short-FFT estimator."
+        return "Archived full-run bilateral mean PSD density rebinned by overlap-weighted integration with partial edge bins; this is not a new FFT estimator."
     if "mean_psd_if_zoom" in stem:
-        return "Zoom of the archived full-run bilateral mean PSD around a stored frequency-chain coordinate; the coordinate is labeled as nominal or derived-supported in the metadata table."
+        return "Native archived bilateral mean PSD around the stored digital-IQ coordinate; zoom width is an analysis setting."
     if "mean_psd" in stem:
-        return "Archived full-run bilateral mean PSD at its native 10 Hz frequency centres, in V²/Hz at the ADC plane; it is not reconstructed from retained snippets."
-    if "iq_histogram" in stem:
-        return "Archived full-run I and Q histograms, recentered for display on the measured window-mean values. The JSON records the sigma definition, displayed population and out-of-display counts; histogram overflow counters are not silently invented."
-    if "iq_constellation" in stem:
-        return "Archived full-run 2-D I/Q population, displayed in measured-mean and sigma coordinates with a ±9σ limit. Zero bins are left unfilled and out-of-display population is recorded in JSON."
+        return "Archived full-run bilateral mean PSD at its native stored resolution, in ADC-plane V²/Hz."
+    if "iq_histogram" in stem or "iq_constellation" in stem:
+        return "Archived full-run I/Q population, displayed in measured-mean and sigma coordinates; out-of-range diagnostics are in inventory.json."
     if "ac_histogram" in stem:
-        return "Archived full-run AC-amplitude histogram in the producer coordinate, shown on a logarithmic count axis; zero-count bins are omitted from the plotted step but remain part of the stored population."
-    if "phase_histogram" in stem or "phase_difference" in stem:
-        return "Archived full-run phase population using the stored angular convention and binning; no phase values are reconstructed from selected snippets."
+        return "Archived full-run AC-amplitude population on a logarithmic count axis; zero bins are retained in diagnostics."
     if "event_ch" in stem:
-        return "One selected retained event snippet: six original ADC channels, with exact snippet identity and boundaries in selected_waveforms JSON. This is not an all-events plot."
-    if "random_ch" in stem:
-        return "One selected 5,000-sample random-noise snippet from the retained catalog; it is not a full-run noise estimate."
+        return "Selected retained event snippet: exact original ADC channel samples; this is not an all-events plot."
+    if "random_ch" in stem or "random_tm010" in stem:
+        return "Selected retained random-noise snippet; local quantities are not full-run statistics."
     if "mean_I" in stem or "mean_Q" in stem or "rms_V" in stem or "ac_rms" in stem:
-        return "Per-window archived statistic: one-second acquisition windows, physical ADC-plane units, and the stored definition shown by the field name. This is not a pointwise waveform statistic."
-    if "covariance" in stem:
-        return "Archived six-channel covariance product from the Revision 3 full-run statistical accumulator."
-    return "Scientific report figure; source population, units and estimator are described in the accompanying JSON inventory and report section."
+        return "Archived complete-window statistic; one point per acquisition window, not a pointwise waveform."
+    return "Scientific report figure; source population, units and estimator are documented in the accompanying JSON."
 
-def report(path, output, modes, compare=None, event_indices=(), random_indices=(), inventory_only=False):
+
+def report(path, output, modes, compare=None, event_indices=(), random_indices=(), inventory_only=False,
+           analysis_config=None, zoom_hz=None, top_matched=None):
     output.mkdir(parents=True, exist_ok=True)
+    analysis_config = analysis_config or load_analysis_config()
     with uproot.open(path) as root:
         objects = inventory(root)
         schema = json.loads(text_object(root, "BurstV32/schema") or "{}")
         policy = json.loads(text_object(root, "BurstV32/policy") or "{}")
-        config = json.loads(text_object(root, "BurstV32/config_resolved_json") or "{}")
+        resolved = json.loads(text_object(root, "BurstV32/config_resolved_json") or "{}")
         modes = tuple(modes or MODES)
+        fs_hz = float(schema.get("fs_hz", 5_000_000.0))
+        spectral_samples = schema.get("spectral_psd", {}).get("samples_used")
+        spectral_exposure_s = float(spectral_samples) / fs_hz if spectral_samples else None
+        live_time_s = None
+        if "Timing/digitizer_events" in root:
+            timing = root["Timing/digitizer_events"].arrays(["samples"], library="np")
+            live_time_s = float(np.sum(timing["samples"], dtype=np.int64)) / fs_hz
+        if live_time_s is None:
+            if inventory_only:
+                live_time_s = 0.0
+            else:
+                raise ValueError("acquisition live time unavailable: Timing/digitizer_events.samples is required")
+        thresholds = resolved.get("threshold", {}).get("rms_multiples", [5, 7, 9])
+        audit_rows = metadata_audit(root); fits = vna_fit_audit(root)
         object_names = set(objects)
-        mandatory = {"BurstV32/schema", "BurstV32/policy", "BurstV32/threshold",
-                     "BurstV32/matched", "BurstV32/snippets", "BurstV32/adc",
-                     "revision3/random_noise_catalog", "revision3/random_noise_adc"}
-        unavailable = []
-        if not any(name.startswith("short_psd") for name in object_names):
-            unavailable.append("archived short/1-second FFT products")
-        if not any(name.endswith("/complex_fft") for name in object_names):
-            unavailable.append("complex FFT coefficient arrays")
-        unavailable.append("full-run PSD estimated from retained snippets (not substituted)")
-        # Mode-specific IF coordinates are added to the audit when stored metadata supports them.
-        summary = {"input": str(path.resolve()), "bytes": path.stat().st_size,
-                   "sha256": sha256(path), "root_schema": schema, "policy": policy,
-                   "config_resolved": config, "object_count": len(objects),
-                   "identity": {"run": policy.get("run"), "fs_hz": schema.get("fs_hz"),
-                                "live_time_s": policy.get("live_time_s"),
-                                "channel_pairs": schema.get("channel_pairs"),
-                                "iq_convention": schema.get("iq_convention"),
-                                "adc_scale_v_per_count": schema.get("scale_v_per_count"),
-                                "source": policy.get("source"),
-                                "config_sha256": config.get("derived", {}).get("config_sha256")},
-                   "configuration": {
-                       "sample_rate_hz": schema.get("fs_hz"),
-                       "adc_scale_v_per_count": schema.get("scale_v_per_count"),
-                       "channel_pairs": schema.get("channel_pairs"),
-                       "iq_convention": schema.get("iq_convention"),
-                       "lo_settings": config.get("derived", {}).get("lo", {}),
-                       "matched_filter": config.get("matched_filter", {}),
-                       "vna_validation": config.get("vna_validation", {}),
-                       "available": ["sample rate", "ADC scale", "channel mapping",
-                                     "I/Q convention", "LO/telemetry ODB snapshot",
-                                     "matched-filter configuration"],
-                       "unavailable_or_not_stored": [
-                           "acquisition-discontinuity catalog; a quality-break record is present",
-                           "VNA loaded QL and fit-derived decay times (the embedded fit has Q0 only)"],
-                   },
-                   "native_anomaly_trees_present": sorted(NATIVE_ANOMALIES & object_names),
-                   "intentional_stage2_exclusions": sorted(NATIVE_ANOMALIES),
-                   "missing_mandatory_products": sorted(mandatory - object_names),
-                   "unavailable_products": unavailable,
-                   "inventory": objects, "modes": {}}
-        audit_rows = metadata_audit(root)
-        summary["metadata_audit"] = audit_rows
-        def audit_values(parameter):
-            return [row["value"] for row in audit_rows if row["parameter"] == parameter]
-        summary["identity"]["metadata_recovered"] = {
-            "bor_unix": audit_values("run_start_unix"),
-            "eor_unix": audit_values("run_end_unix_eor"),
-            "rf_lo_hz_bor": audit_values("RF/LO primary frequency (BOR)"),
-            "run_duration_from_headers_s": (
-                audit_values("run_end_unix_eor")[0] - audit_values("run_start_unix")[0]
-                if audit_values("run_end_unix_eor") and audit_values("run_start_unix") else None),
-        }
-        summary["configuration"]["metadata_audit_rows"] = len(audit_rows)
-        summary["configuration"]["mode_frequency_chain"] = [
-            row["value"] for row in audit_rows if row["parameter"].endswith("frequency-chain coordinates")
-        ]
-        mode_coordinates = {
-            row["parameter"].split()[0]: row["value"]
-            for row in audit_rows if row["parameter"].endswith("frequency-chain coordinates")
-        }
-        plots = []
-        spectra = {}
-        if not inventory_only:
-            for mode in modes:
-                stats = statistics(root, mode)
-                summary["modes"][mode] = {"statistics": {k: jsonable(v) for k, v in stats.items() if k != "available"},
-                    "statistics_available": stats.get("available", False),
-                    "histograms": {k: {"shape": list(v.shape), "dtype": str(v.dtype)} for k, v in mode_histograms(root, mode).items()}}
-                if stats.get("available"):
-                    x = np.arange(stats["count"])
-                    for field in ("mean_I_V", "mean_Qhardware_V", "rms_V", "ac_rms_V", "correlation"):
-                        plots.append(savefig(output / f"{mode}_{field}.png", f"{mode} window {field}", "window", field, x, stats[field]))
-                psd_name = f"{mode}/Spectra/mean_psd"
-                if psd_name in root:
-                    psd = root[psd_name]["value"].array(library="np")
-                    first = float(schema.get("spectral_psd", {}).get("frequency_first_hz", -len(psd)*5))
-                    spacing = float(schema.get("spectral_psd", {}).get("bin_width_hz", 10.0))
-                    freq = first + spacing * np.arange(len(psd))
-                    spectra[mode] = (freq, psd)
-                    plots.append(savefig(output / f"{mode}_mean_psd.png", f"{mode} archived bilateral mean PSD — native 10 Hz bins", "frequency (Hz)", "V²/Hz at ADC plane", freq, psd, log=True))
-                    plots.append(savefig(output / f"{mode}_mean_psd_linear.png", f"{mode} archived bilateral mean PSD — native 10 Hz bins", "frequency (Hz)", "V²/Hz at ADC plane", freq, psd))
-                    target_hz = float(schema.get("fs_hz", 5_000_000.0)) / 16384.0
-                    rebinned_freq, rebinned_psd = rebin_density(freq, psd, target_hz)
-                    plots.append(savefig(output / f"{mode}_mean_psd_rebinned_305hz.png",
-                                         f"{mode} archived 10 Hz mean PSD rebinned to {target_hz:.9f} Hz",
-                                         "frequency (Hz)", "V²/Hz at ADC plane",
-                                         rebinned_freq, rebinned_psd, log=True))
-                    input_power = float(np.sum(np.asarray(psd, dtype=float)) * spacing)
-                    output_power = float(np.sum(np.asarray(rebinned_psd, dtype=float)) * target_hz)
-                    if np.any(np.asarray(psd) > 0) and not np.any(rebinned_psd > 0):
-                        raise ValueError(f"{mode}: nonzero archived PSD rebinned to all zeros")
-                    coordinate = mode_coordinates.get(mode, {})
-                    center_hz = coordinate.get("center_digital_IQ_hz")
-                    if center_hz is not None:
-                        zoom = np.abs(freq - float(center_hz)) <= 200000.0
-                        plots.append(savefig(output / f"{mode}_mean_psd_if_zoom.png",
-                                             f"{mode} PSD around stored digital-IQ center ({float(center_hz):.0f} Hz)",
-                                             "frequency (Hz)", "V²/Hz at ADC plane",
-                                             freq[zoom], psd[zoom], log=True))
-                    summary.setdefault("spectral_products", {}).setdefault(mode, {})["native"] = {
-                        "bin_width_hz": spacing, "bins": int(len(psd)),
-                        "integrated_power": float(np.sum(np.asarray(psd, dtype=np.float64)) * spacing)}
-                    psd_array = np.asarray(psd)
-                    summary["spectral_products"][mode]["native"].update({
-                        "dtype": str(psd_array.dtype),
-                        "finite_bins": int(np.isfinite(psd_array).sum()),
-                        "positive_bins": int((psd_array > 0).sum()),
-                        "zero_bins": int((psd_array == 0).sum()),
-                        "minimum": float(np.min(psd_array)),
-                        "maximum": float(np.max(psd_array)),
-                        "frequency_first_hz": float(freq[0]),
-                        "frequency_last_hz": float(freq[-1]),
-                        "signed_frequency_ordering": bool(np.all(np.diff(freq) > 0)),
-                        "unit": "V²/Hz at ADC plane",
-                    })
-                    summary["spectral_products"][mode]["rebinned_305hz"] = {
-                        "bins": int(len(rebinned_psd)), "target_hz": target_hz,
-                        "minimum": float(np.min(rebinned_psd)),
-                        "maximum": float(np.max(rebinned_psd)),
-                        "positive_bins": int((rebinned_psd > 0).sum()),
-                        "zero_bins": int((rebinned_psd == 0).sum()),
-                        "input_integrated_power": input_power,
-                        "output_integrated_power": output_power,
-                        "relative_power_error": abs(output_power - input_power) / max(abs(input_power), np.finfo(float).tiny),
-                        "source_bin_definition": "10 Hz PSD centre ±5 Hz; frequency metadata from BurstV32 schema",
-                        "estimator": "native 10 Hz mean PSD density, overlap-weighted power-conserving rebin; not a short-FFT PSD"}
-                    if center_hz is not None:
-                        summary["spectral_products"][mode]["if_zoom"] = {
-                            "center_hz": float(center_hz), "half_width_hz": 200000.0,
-                            "rf_reference_status": "nominal"}
-                hist = mode_histograms(root, mode)
-                distribution_plots, distribution_diagnostics = plot_mode_distributions(
-                    output, mode, hist, stats, schema)
-                plots.extend(distribution_plots)
-                summary["modes"][mode]["distribution_diagnostics"] = distribution_diagnostics
-                if "phase_histogram" in hist:
-                    phase = np.asarray(hist["phase_histogram"])
-                    plots.append(savefig(output / f"{mode}_phase_histogram.png",
-                                         f"{mode} archived full-run phase distribution [-π, π)",
-                                         "phase (rad)", "archived count",
-                                         -np.pi + (np.arange(len(phase)) + .5) * 2*np.pi/len(phase), phase))
-            if spectra:
-                plots.append(save_three_mode_psd(output / "three_mode_mean_psd.png", spectra))
-            for pair in (("TM010", "TM011"), ("TM010", "TM012"), ("TM011", "TM012")):
-                name = "revision3/phase_difference_{}_{}".format(*pair)
-                value = histogram(root, name)
-                if value is not None:
-                    plots.append(savefig(output / f"phase_difference_{pair[0]}_{pair[1]}.png", f"{pair[0]}–{pair[1]} phase difference", "stored bin", "count", np.arange(len(value)), value))
-            covariance = histogram(root, "revision3/adc_covariance_v2")
-            if covariance is not None:
-                plots.append(plot_matrix(output / "adc_covariance.png", "six-channel ADC covariance", covariance, [f"ch{i}" for i in range(6)]))
-            summary["catalogs"] = catalog_summary(root)
-            summary["matched_assessment"] = matched_assessment(root, modes, schema.get("fs_hz", 5_000_000.0))
-            summary["matched_browser"] = matched_browser(root, output, schema, modes)
-            summary["selected_waveforms"] = []
-            selected = selected_waveforms(root, event_indices, random_indices)
-            for group in selected.values():
-                for item in group:
-                    summary["selected_waveforms"].append({k: v for k, v in item.items() if k != "adc"} | {"shape": list(item["adc"].shape), "dtype": str(item["adc"].dtype)})
-                    kind = "event" if group is selected["events"] else "random"
-                    association = ("matched rows " + str([x["row"] for x in item.get("matched_candidates", [])]) +
-                                   "; threshold rows " + str([x["row"] for x in item.get("threshold_events", [])]))
-                    for channel in range(6):
-                        plots.append(savefig(output / f"{item['index']}_{kind}_ch{channel}.png",
-                                             f"{kind} snippet {item['index']} | ADC ch{channel} | samples {item['start']}:{item['stop']} | {association}",
-                                             "local sample index", "ADC counts", np.arange(len(item["adc"])), item["adc"][:, channel]))
-                    pairs = schema.get("channel_pairs", {})
-                    scales = schema.get("scale_v_per_count", [1.0] * 6)
-                    for mode in modes:
-                        if mode in pairs:
-                            i, q = pairs[mode]
-                            z = item["adc"][:, i] * float(scales[i]) - 1j * item["adc"][:, q] * float(scales[q])
-                            plots.append(save_complex(output / f"{item['index']}_{kind}_{mode}_complex.png", f"{mode} complex amplitude", z))
+        mandatory = {"BurstV32/schema", "BurstV32/policy", "BurstV32/threshold", "BurstV32/matched", "BurstV32/snippets", "BurstV32/adc", "revision3/random_noise_catalog", "revision3/random_noise_adc"}
+        unavailable = ["full-run PSD estimated from retained snippets (not substituted)"]
+        if not any("complex_fft" in name for name in object_names): unavailable.append("archived complex FFT coefficient arrays")
+        summary = {"input": str(path.resolve()), "bytes": path.stat().st_size, "sha256": sha256(path), "root_schema": schema, "policy": policy, "config_resolved": resolved, "analysis_config": analysis_config, "object_count": len(objects), "inventory": objects, "modes": {}, "metadata_audit": audit_rows, "vna_fits": fits,
+                   "identity": {"run": policy.get("run"), "fs_hz": fs_hz, "live_time_s": live_time_s, "spectral_exposure_s": spectral_exposure_s, "channel_pairs": schema.get("channel_pairs"), "iq_convention": schema.get("iq_convention"), "adc_scale_v_per_count": schema.get("scale_v_per_count"), "config_sha256": resolved.get("derived", {}).get("config_sha256")},
+                   "native_anomaly_trees_present": sorted(NATIVE_ANOMALIES & object_names), "intentional_stage2_exclusions": sorted(NATIVE_ANOMALIES), "missing_mandatory_products": sorted(mandatory-object_names), "unavailable_products": unavailable}
+        audit_values = lambda key: [row["value"] for row in audit_rows if row["parameter"] == key]
+        summary["identity"]["metadata_recovered"] = {"bor_unix": audit_values("run_start_unix"), "eor_unix": audit_values("run_end_unix_eor"), "rf_lo_hz_bor": audit_values("RF/LO primary frequency (BOR)"), "utc_status": "unanchored where PPS mapping is unavailable"}
+        plots=[]; spectra={}; zoom=float(zoom_hz if zoom_hz is not None else analysis_config["psd"]["zoom_half_width_hz"])
+        plot_modes = () if inventory_only else modes
+        for mode in plot_modes:
+            stats=statistics(root, mode); hist=mode_histograms(root, mode)
+            summary["modes"][mode]={"statistics": {k:jsonable(v) for k,v in stats.items() if k != "available"}, "statistics_available":stats.get("available",False), "histograms":{k:{"shape":list(v.shape),"dtype":str(v.dtype)} for k,v in hist.items()}}
+            if stats.get("available"):
+                x=np.arange(stats["count"])
+                for field in ("mean_I_V","mean_Qhardware_V","rms_V","ac_rms_V","correlation"):
+                    if field in stats: plots.append(savefig(output/f"{mode}_{field}.png", f"{mode} one-second archived {field}", "complete-second window", field, x, stats[field]))
+            psd=_native_psd(root,mode,schema)
+            if psd:
+                freq,value,spacing=psd; spectra[mode]=(freq,value)
+                native_power=float(np.sum(value)*spacing); native_rms=float(np.sqrt(max(native_power,0)))
+                spectral={"bin_width_hz":spacing,"bins":len(value),"frequency_first_hz":float(freq[0]),"frequency_last_hz":float(freq[-1]),"dtype":str(value.dtype),"finite_bins":int(np.isfinite(value).sum()),"positive_bins":int((value>0).sum()),"zero_bins":int((value==0).sum()),"minimum":float(value.min()),"maximum":float(value.max()),"integrated_power_v2":native_power,"integrated_rms_v":native_rms,"unit":"V²/Hz at ADC plane","signed_frequency_ordering":bool(np.all(np.diff(freq)>0)),"estimator":"archived run-averaged bilateral PSD", "spectral_exposure_s": spectral_exposure_s}
+                spectral["window_rms_comparison"]=_window_rms_summary(root,mode)
+                spectral["physical_conversion"]=psd_calibration(native_power, analysis_config, float(np.mean(value)))
+                summary["modes"][mode]["spectral_products"]={"native":spectral,"rebinned":{}}
+                plots.append(savefig(output/f"{mode}_mean_psd.png",f"{mode} archived bilateral mean PSD — native {spacing:g} Hz bins","signed frequency (Hz)","V²/Hz at ADC plane",freq,value,log=True))
+                plots.append(savefig(output/f"{mode}_mean_psd_linear.png",f"{mode} archived bilateral mean PSD — native {spacing:g} Hz bins","signed frequency (Hz)","V²/Hz at ADC plane",freq,value))
+                widths=[float(x) for x in analysis_config["psd"].get("rebin_hz",[])]
+                if analysis_config["psd"].get("include_fs_over_16384",True): widths.append(fs_hz/16384.0)
+                for width in widths:
+                    rf,rv=rebin_density(freq,value,width); tag="305hz" if np.isclose(width,fs_hz/16384.0) else f"{width:g}hz".replace(".","p")
+                    plots.append(savefig(output/f"{mode}_mean_psd_rebinned_{tag}.png",f"{mode} archived {spacing:g} Hz mean PSD rebinned to {width:.9f} Hz","signed frequency (Hz)","V²/Hz at ADC plane",rf,rv,log=True))
+                    out_power=float(np.sum(rv*np.diff(np.r_[rf-width/2,rf[-1]+width/2])))
+                    summary["modes"][mode]["spectral_products"]["rebinned"][str(width)]={"target_hz":width,"bins":len(rv),"integrated_power_v2":out_power,"input_integrated_power_v2":native_power,"relative_power_error":abs(out_power-native_power)/max(abs(native_power),np.finfo(float).tiny),"estimator":"native archived PSD rebin; not a new FFT estimator"}
+                center = None
+                for row in audit_rows:
+                    if row["parameter"] == mode+" frequency-chain coordinates" and isinstance(row["value"],dict): center=row["value"].get("center_digital_IQ_hz")
+                if center is not None:
+                    mask=np.abs(freq-float(center))<=zoom
+                    plots.append(savefig(output/f"{mode}_mean_psd_if_zoom.png",f"{mode} native PSD around stored digital-IQ center ±{zoom:g} Hz","signed frequency (Hz)","V²/Hz at ADC plane",freq[mask],value[mask],log=True))
+                    spectral["if_zoom"]={"center_hz":float(center),"half_width_hz":zoom}
+            dp,dd=plot_mode_distributions(output,mode,hist,stats,schema); plots.extend(dp); summary["modes"][mode]["distribution_diagnostics"]=dd
+        if spectra: plots.append(save_three_mode_psd(output/"three_mode_mean_psd.png",spectra))
+        threshold=threshold_summary(root,fs_hz,live_time_s,thresholds); summary["threshold_summary"]=threshold
+        _write_csv(output/"threshold_summary.csv", [{"mode_threshold":k,**v} for k,v in threshold.get("by_mode_threshold",{}).items()])
+        (output/"threshold_summary.json").write_text(json.dumps(threshold,indent=2,default=jsonable)+"\n")
+        coincidences=offline_coincidences(root,fs_hz,analysis_config["offline_coincidences"]["windows_us"]); summary["offline_coincidences"]=coincidences; (output/"offline_coincidences.json").write_text(json.dumps(coincidences,indent=2)+"\n")
+        summary["catalogs"]=catalog_summary(root)
+        matched=root["BurstV32/matched"].arrays(library="np") if "BurstV32/matched" in root else {}
+        if "snr" in matched and "mode" in matched:
+            matched_by_mode={mode:{"count":int(np.sum(matched["mode"]==i)),"rate_hz":float(np.sum(matched["mode"]==i))/live_time_s if live_time_s else None} for i,mode in enumerate(modes)}
+            matched_count=len(matched["snr"])
+        else:
+            matched_by_mode={}; matched_count=0
+        summary["matched_assessment"]={"count":matched_count,"by_mode":matched_by_mode,"coordinate_association_note":"Offline associations use segment and sample coordinates; snippet IDs are not used to infer coincidences."}
+        summary["matched_browser"]=(matched_browser(root,output,schema,modes,top_n=int(top_matched or analysis_config["matched_browser"]["top_detailed"])) if not inventory_only else {"available": False, "count": 0, "index": None, "detailed": []})
+        summary["selected_waveforms"]=[]
+        selected=selected_waveforms(root,event_indices,random_indices,fs_hz) if (not inventory_only or event_indices or random_indices) else {"events": [], "random": []}
+        for kind,group in (("event",selected["events"]),("random",selected["random"])):
+            for item in group:
+                summary["selected_waveforms"].append({k:v for k,v in item.items() if k!="adc"}|{"shape":list(item["adc"].shape),"dtype":str(item["adc"].dtype)})
+                for ch in range(6): plots.append(savefig(output/f"{item['index']}_{kind}_ch{ch}.png",f"{kind} snippet {item['index']} — exact ADC ch{ch}; samples {item['start']}:{item['stop']}","local sample index","ADC counts",np.arange(len(item["adc"])),item["adc"][:,ch]))
+                if kind=="random" and len(item["adc"]):
+                    scales=schema.get("scale_v_per_count",[1.0]*6); pair=schema.get("channel_pairs",{}).get("TM010",[0,1]); z=item["adc"][:,pair[0]]*float(scales[pair[0]])-1j*item["adc"][:,pair[1]]*float(scales[pair[1]])
+                    plots.append(savefig(output/f"{item['index']}_random_tm010_local_psd.png","Random snippet TM010 local Hann PSD — not full-run PSD","frequency (Hz)","local V²/Hz",np.fft.fftshift(np.fft.fftfreq(len(z),1/fs_hz)),np.abs(np.fft.fftshift(np.fft.fft(z*np.hanning(len(z)))))**2/(fs_hz*np.sum(np.hanning(len(z))**2)),log=True))
         if compare:
             with uproot.open(compare) as other:
-                other_objects = set(other.classnames(cycle=False))
-                summary["comparison"] = {"path": str(compare.resolve()), "sha256": sha256(compare),
-                    "bytes": compare.stat().st_size, "missing_in_input": sorted(other_objects-set(objects)),
-                    "extra_in_input": sorted(set(objects)-other_objects)}
-        summary["plots"] = [p for p in plots if p]
-        summary["max_rss_kib"] = int(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)
-    summary["vna_comparison"] = vna_comparison(summary["metadata_audit"])
-    (output / "inventory.json").write_text(json.dumps(summary, indent=2, sort_keys=True) + "\n")
-    (output / "metadata_audit.json").write_text(json.dumps(summary["metadata_audit"], indent=2, sort_keys=True) + "\n")
-    (output / "vna_comparison.json").write_text(json.dumps(summary["vna_comparison"], indent=2, sort_keys=True) + "\n")
-    sections = ["<h1>FLASH/QUAX ROOT v3.2 scientific run report</h1>"]
-    sections.append("<nav><a href='#overview'>Overview</a> · <a href='#noise'>Noise/statistics</a> · <a href='#spectra'>Spectra</a> · <a href='#bursts'>Bursts</a> · <a href='#matched'>Matched events</a> · <a href='#inventory'>Inventory appendix</a></nav>")
-    sections.append(f"<p><b>Input:</b> {html.escape(str(path))}<br><b>SHA-256:</b> {summary['sha256']}<br><b>Bytes:</b> {summary['bytes']:,}</p>")
-    sections.append("<h2 id='overview'>Overview and experimental configuration</h2><pre>" +
-                    html.escape(json.dumps({k: summary[k] for k in ('identity','configuration','root_schema','policy',
-                    'native_anomaly_trees_present','intentional_stage2_exclusions','missing_mandatory_products',
-                    'unavailable_products')}, indent=2, default=jsonable)) +
-                    "</pre><p><a href='metadata_audit.json'>Download complete metadata audit JSON</a> · "
-                    "<a href='vna_comparison.json'>Download VNA run comparison/audit JSON</a></p>")
-    meta_rows = []
-    for row in summary["metadata_audit"]:
-        meta_rows.append("<tr><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>" %
-                         tuple(html.escape(str(row.get(k, ""))) for k in
-                               ("parameter", "root_object", "field", "value", "units", "status")))
-    sections.append("<h3>Recovered metadata table</h3><table border='1'><tr><th>Parameter</th><th>ROOT object</th><th>Field</th><th>Value</th><th>Units</th><th>Status</th></tr>" +
-                    "".join(meta_rows) + "</table>")
-    sections.append("<h2 id='noise'>Noise and statistical characterization</h2><p>Stored full-run/window statistics and Revision 3 distributions are used where present. ADC-selected plots are explicitly local snippets.</p>")
-    sections.append("<h2 id='spectra'>Spectral characterization</h2><p>Native bilateral 10 Hz mean PSDs, exact fs/16384 rebinnings, and zooms around the recovered frequency-chain coordinates are shown. The rebin conserves integrated density power and is not a historical short-Hann/rectangular estimator.</p>")
-    sections.append("<h2 id='figure-guide'>Figure guide</h2><p>Full-run archived products are distinguished from one-second window statistics and selected local snippets. PSD figures use V²/Hz at the ADC plane; histogram counts are archived populations; event figures identify the retained snippet rather than implying coverage of all events. Missing overflow counters, complex FFT coefficients, and calibrated significance are reported as unavailable rather than reconstructed.</p>")
-    sections.append("<h2 id='bursts'>Burst statistics and coincidences</h2><p>Counts are taken from the retained catalogs. Nested threshold records are not interpreted as independent physical events; absent cross-method/coincidence products are reported as absent.</p>")
-    sections.append("<h2 id='inventory'>Technical inventory appendix</h2><table border='1'><tr><th>Object</th><th>Kind</th><th>Entries/shape</th><th>Branches</th></tr>" + "".join(f"<tr><td>{html.escape(n)}</td><td>{html.escape(str(v.get('kind')))}</td><td>{html.escape(str(v.get('entries', '')))}</td><td>{html.escape(', '.join(v.get('branches', {}).keys()))}</td></tr>" for n,v in objects.items()) + "</table>")
-    sections.append("<h2>Scientific summaries</h2><pre>" + html.escape(json.dumps({k: summary[k] for k in ('modes','catalogs','selected_waveforms','matched_browser','comparison') if k in summary}, indent=2, default=jsonable)) + "</pre>")
-    if summary.get("matched_browser", {}).get("index"):
-        sections.append("<h2 id='matched'>Matched-event browser</h2><p><a href='matched_events/index.html'>Open ranked matched-event index</a> "
-                        "(all %d candidate pages; detailed waveform/complex/FFT plots for %d highest-SNR or associated candidates).</p>" %
-                        (summary["matched_browser"]["count"], len(summary["matched_browser"]["detailed"])))
-    sections.append("<h2>Figures</h2>" + "\n".join(f"<p><img src='{html.escape(Path(p).name)}' style='max-width:900px'><br>{html.escape(Path(p).name)}</p>" for p in summary['plots']))
-    (output / "report.html").write_text("<!doctype html><meta charset='utf-8'><title>FLASH ROOT v3.2 inspection</title>" + "\n".join(sections))
+                summary["comparison"]={"path":str(compare.resolve()),"sha256":sha256(compare),"bytes":compare.stat().st_size,"scientific":scientific_comparison(root,other,modes,fs_hz,live_time_s,output)}
+        summary["vna_comparison"]=vna_comparison(fits, None, policy.get("run")); summary["plots"]=[p for p in plots if p]; summary["max_rss_kib"]=int(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)
+    (output/"inventory.json").write_text(json.dumps(summary,indent=2,sort_keys=True,default=jsonable)+"\n")
+    (output/"metadata_audit.json").write_text(json.dumps(summary["metadata_audit"],indent=2,default=jsonable)+"\n")
+    (output/"vna_comparison.json").write_text(json.dumps(summary["vna_comparison"],indent=2,default=jsonable)+"\n")
+    sections=["<h1>FLASH/QUAX ROOT v3.2 scientific run report</h1>","<nav><a href='#overview'>Overview</a> · <a href='#noise'>Noise</a> · <a href='#spectra'>Spectra</a> · <a href='#bursts'>Bursts</a> · <a href='#matched'>Matched browser</a> · <a href='#inventory'>Inventory</a></nav>",f"<p><b>Input:</b> {html.escape(str(path))}<br><b>SHA-256:</b> {summary['sha256']}<br><b>Bytes:</b> {summary['bytes']:,}</p>"]
+    sections.append("<h2 id='overview'>Run identity and configuration</h2><pre>"+html.escape(json.dumps({k:summary[k] for k in ('identity','root_schema','policy','vna_fits','missing_mandatory_products','unavailable_products')},indent=2,default=jsonable))+"</pre><p><a href='metadata_audit.json'>Metadata JSON</a> · <a href='vna_comparison.json'>VNA audit JSON</a></p>")
+    sections.append("<h2 id='noise'>Noise and distributions</h2><p>Histograms and constellations use archived populations and producer coordinates. One-second fields are explicitly window statistics; selected event/random plots are local snippets only.</p>")
+    sections.append("<h2 id='spectra'>Spectral characterization</h2><p>Native bilateral 1 Hz mean PSDs are archived run averages. 10 Hz, 100 Hz and fs/16384 rebinnings are overlap-weighted density integrations with partial edge bins; they are not new FFT estimators. Integrated power and RMS are recorded in inventory.json, with complete-window RMS comparison.</p>")
+    sections.append("<h2 id='bursts'>Thresholds and offline associations</h2><p><a href='threshold_summary.json'>Threshold summary JSON</a> · <a href='threshold_summary.csv'>Threshold summary CSV</a> · <a href='offline_coincidences.json'>Coordinate-derived coincidence JSON</a>. Nested threshold catalogs are reported as catalog records, not independent physical-event counts; coordinate matches are not statistical significance.</p><pre>"+html.escape(json.dumps({"threshold_summary":summary["threshold_summary"],"offline_coincidences":summary["offline_coincidences"]},indent=2,default=jsonable))+"</pre>")
+    sections.append("<h2 id='matched'>Matched-event browser</h2>"+(f"<p><a href='matched_events/index.html'>Open ranked browser</a>; {summary['matched_browser']['count']} candidates, detailed plots for {len(summary['matched_browser']['detailed'])}.</p>" if summary.get('matched_browser',{}).get('index') else "<p>No matched catalog.</p>"))
+    sections.append("<h2 id='inventory'>Technical inventory appendix</h2><p><a href='inventory.json'>Complete inventory and scientific summary JSON</a></p><table border='1'><tr><th>Object</th><th>Kind</th><th>Entries</th><th>Branches</th></tr>"+"".join(f"<tr><td>{html.escape(n)}</td><td>{html.escape(str(v.get('kind')))}</td><td>{html.escape(str(v.get('entries','')))}</td><td>{html.escape(', '.join(v.get('branches',{}).keys()))}</td></tr>" for n,v in objects.items())+"</table>")
+    sections.append("<h2>Figure guide and limitations</h2><p>Figures state their source population and units in titles. Calibrated W/Hz, dBm/Hz and noise temperature remain unavailable unless explicit resistance, gain and I/Q power-factor values are provided in the analysis configuration. PPS/absolute UTC remains unanchored where the upstream acquisition evidence is missing.</p><h2>Figures</h2>"+"\n".join(f"<p><img src='{html.escape(Path(p).name)}' style='max-width:900px'><br>{html.escape(Path(p).name)}<br>{html.escape(figure_caption(p,summary))}</p>" for p in summary["plots"]))
+    (output/"report.html").write_text("<!doctype html><meta charset='utf-8'><title>FLASH ROOT v3.2 inspection</title>"+"\n".join(sections))
     return summary
-
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
@@ -1046,11 +1186,14 @@ def main(argv=None):
     parser.add_argument("--event-snippet", type=int, action="append", default=[])
     parser.add_argument("--random-snippet", type=int, action="append", default=[])
     parser.add_argument("--inventory-only", action="store_true")
+    parser.add_argument("--analysis-config", type=Path)
+    parser.add_argument("--zoom-hz", type=float)
+    parser.add_argument("--top-matched", type=int)
     args = parser.parse_args(argv)
     if not args.root.is_file():
         parser.error(f"ROOT file not found: {args.root}")
     output = args.output_dir or args.root.with_name(args.root.stem + "-inspection")
-    summary = report(args.root, output, args.mode, args.compare, args.event_snippet, args.random_snippet, args.inventory_only)
+    summary = report(args.root, output, args.mode, args.compare, args.event_snippet, args.random_snippet, args.inventory_only, load_analysis_config(args.analysis_config), args.zoom_hz, args.top_matched)
     print("FLASH ROOT v3.2 scientific inspection")
     print(f"Input: {args.root}")
     print(f"SHA-256: {summary['sha256']}")

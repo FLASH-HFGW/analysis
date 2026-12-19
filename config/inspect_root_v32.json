@@ -1,0 +1,22 @@
+{
+  "schema": "flash-root-v32-inspection-v1",
+  "psd": {
+    "rebin_hz": [10.0, 100.0],
+    "include_fs_over_16384": true,
+    "zoom_half_width_hz": 500000.0,
+    "display_max_points": 5000
+  },
+  "offline_coincidences": {
+    "windows_us": [1.0, 2.0, 3.0]
+  },
+  "matched_browser": {
+    "top_detailed": 12
+  },
+  "physical_conversion": {
+    "enabled": false,
+    "resistance_ohm": null,
+    "voltage_gain": null,
+    "iq_power_factor": null,
+    "notes": "Set explicitly for calibrated W/Hz, dBm/Hz and equivalent-noise-temperature products; null means ADC-plane V²/Hz only."
+  }
+}
