@@ -8,7 +8,7 @@ from root_v32_config import load, digest
 from campaign.htcondor_config import load as load_htcondor, submit_lines as htcondor_submit_lines, archive as archive_htcondor
 
 
-def write_job(repo, run, raw, output, config_path, publication_mode="production"):
+def write_job(repo, run, raw, output, config_path, publication_mode="production", attempt_id=None):
     config, _, config_digest = load(config_path)
     if config["schema"] != "root-v32-production-5":
         raise ValueError("submission generator requires Revision 5 configuration")
@@ -55,6 +55,8 @@ transfer_input_files = bundle/source.tar.gz,bundle/worker.sh,job.json,run-config
 transfer_output_files = results
 +FlashHTCondorConfigSHA256 = "{htcondor_sha}"
 +FlashV32Run = {int(run)}
++FlashV32Workflow = "autoreco-v32"
+{f'+FlashV32Attempt = "{attempt_id}"' if attempt_id else ''}
 queue 1
 """
     (output / f"run{int(run):05d}.sub").write_text(sub)
@@ -74,7 +76,8 @@ def main():
     ap.add_argument("--config", type=Path, required=True)
     ap.add_argument("--output", type=Path, required=True)
     ap.add_argument("--publication-mode", choices=("production", "validation_only"), default="production")
+    ap.add_argument("--attempt-id")
     a=ap.parse_args()
-    commit, digest = write_job(a.repo.resolve(), a.run, json.loads(a.raw_manifest.read_text()), a.output.resolve(), a.config.resolve(), a.publication_mode)
+    commit, digest = write_job(a.repo.resolve(), a.run, json.loads(a.raw_manifest.read_text()), a.output.resolve(), a.config.resolve(), a.publication_mode, a.attempt_id)
     print(json.dumps({"git_commit": commit, "source_bundle_sha256": digest}, sort_keys=True))
 if __name__ == "__main__": main()

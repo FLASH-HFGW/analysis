@@ -25,13 +25,15 @@ class Revision5OperationalTest(unittest.TestCase):
             (bundle/"source.tar.gz").write_bytes(b"bundle")
             with mock.patch.object(generate_submission, "build", return_value=("a"*40, "b"*64)):
                 out=Path(d)/"job"
-                generate_submission.write_job(repo, 6753, {"url":"u","bytes":1,"sha256":"c"*64,"adler32":"d"*8}, out, Path("config/root_v32_production.json"), "validation_only")
+                generate_submission.write_job(repo, 6753, {"url":"u","bytes":1,"sha256":"c"*64,"adler32":"d"*8}, out, Path("config/root_v32_production.json"), "validation_only", "attempt-unique")
             job=json.loads((out/"job.json").read_text())
             config=json.loads((out/"run-config.json").read_text())
             self.assertEqual(config["run"], 6753)
             self.assertEqual(job["publication_mode"], "validation_only")
             self.assertEqual(job["run_config_sha256"], root_v32_config.digest(config))
             self.assertEqual(config["storage"]["production_directory"], "flash/analysis/autoreco/Run3/v3.2")
+            self.assertIn('+FlashV32Attempt = "attempt-unique"', (out / "run06753.sub").read_text())
+            self.assertIn('+FlashV32Workflow = "autoreco-v32"', (out / "run06753.sub").read_text())
 
     def test_worker_rejects_resource_mismatch(self):
         with tempfile.TemporaryDirectory() as d:

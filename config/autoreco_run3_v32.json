@@ -39,5 +39,11 @@
   "notifications": {
     "enabled": true,
     "incident_prefix": "autoreco-v32"
+  },
+  "archive": {
+    "root": "/home/mazzitel/flash-data",
+    "raw_directory": "data/LNF",
+    "production_directory": "analysis/autoreco/Run3/v3.2",
+    "identity_cache": "raw-identities.json"
   }
 }

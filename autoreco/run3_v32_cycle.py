@@ -16,6 +16,7 @@ import re
 import subprocess
 import time
 import uuid
+import zlib
 
 from googletool import open_google_sheet, read_all_records
 from run3_storage import gfal
@@ -35,7 +36,7 @@ def load_settings(path):
     required = {"schema", "enabled", "stream", "version", "activation_boundary",
                 "historical_backfill", "run_min", "run_max", "max_active",
                 "max_submit_per_cycle", "max_attempts", "retry_days", "runtime_dir",
-                "source_repo", "production_config", "raw", "output", "condor",
+                "source_repo", "production_config", "raw", "output", "archive", "condor",
                 "notifications"}
     if set(value) != required or value["schema"] != "flash-autoreco-v32-scheduler-v1":
         raise ValueError("invalid Revision 5 v3.2 scheduler configuration fields")
@@ -54,6 +55,11 @@ def load_settings(path):
         raise ValueError("unsupported RAW checksum source")
     if output.get("filename") != "runNNNNN_iq_v3.2.root" or output.get("collision_policy") != "reject_incompatible_existing":
         raise ValueError("invalid v3.2 output contract")
+    archive = value["archive"]
+    if not isinstance(archive.get("root"), str) or not archive["root"].startswith("/"):
+        raise ValueError("archive root must be an absolute path")
+    if not archive.get("raw_directory") or not archive.get("production_directory") or not archive.get("identity_cache"):
+        raise ValueError("archive paths are required")
     return value
 
 
@@ -121,22 +127,89 @@ def parse_checksum(output, algorithm):
     return value
 
 
-def raw_manifest(settings, run):
-    """Return exactly the manifest accepted by write_job()."""
-    url = raw_url(settings, run)
-    size_output = gfal("stat", url, missing=True)
-    if size_output is None:
-        return None, "raw_missing"
-    match = re.search(r"(?m)^\s*Size:\s*(\d+)", size_output)
-    if not match or int(match.group(1)) <= 0:
-        return None, "raw_size_unavailable"
-    try:
-        sha = parse_checksum(gfal("sum", url, settings["raw"]["sha256_algorithm"]), "SHA256")
-        adler = parse_checksum(gfal("sum", url, settings["raw"]["adler32_algorithm"]), "ADLER32")
-    except Exception as error:
-        return None, "raw_checksum_unavailable:" + str(error)
-    return {"url": url, "bytes": int(match.group(1)), "sha256": sha, "adler32": adler}, None
+def archive_root(settings):
+    return Path(settings["archive"]["root"])
 
+
+def verify_archive_mount(settings):
+    root = archive_root(settings)
+    if not root.is_dir():
+        raise RuntimeError(f"read-only archive mount is unavailable: {root}")
+    try:
+        result = subprocess.run(["findmnt", "-T", str(root), "-o", "OPTIONS", "-n"],
+                                capture_output=True, text=True, check=True)
+    except (OSError, subprocess.CalledProcessError) as error:
+        raise RuntimeError(f"cannot verify archive mount: {error}") from error
+    options = {item.strip() for item in result.stdout.strip().split(",")}
+    if "ro" not in options:
+        raise RuntimeError(f"archive mount is not read-only: {result.stdout.strip()}")
+    return {"root": str(root), "read_only": True, "mount_options": sorted(options)}
+
+
+def archive_raw_path(settings, run):
+    return archive_root(settings) / settings["archive"]["raw_directory"] / f"run{int(run):05d}.mid.gz"
+
+
+def archive_product_path(settings, run):
+    return archive_root(settings) / settings["archive"]["production_directory"] / f"run{int(run):05d}_iq_v3.2.root"
+
+
+def _adler32(path):
+    checksum = 1
+    with path.open("rb") as source:
+        for block in iter(lambda: source.read(8 << 20), b""):
+            checksum = zlib.adler32(block, checksum)
+    return f"{checksum & 0xffffffff:08x}"
+
+
+def _sha256(path):
+    digest = hashlib.sha256()
+    with path.open("rb") as source:
+        for block in iter(lambda: source.read(8 << 20), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def _cached_raw_identity(path, cache_path, *, write_cache):
+    size = path.stat().st_size
+    stamp = path.stat().st_mtime_ns
+    cache = {}
+    if cache_path.is_file():
+        try:
+            cache = json.loads(cache_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            cache = {}
+    key = str(path)
+    item = cache.get(key, {})
+    if (item.get("bytes") == size and item.get("mtime_ns") == stamp
+            and HEX64.fullmatch(str(item.get("sha256", "")))
+            and HEX8.fullmatch(str(item.get("adler32", "")))):
+        return item
+    item = {"path": key, "bytes": size, "mtime_ns": stamp,
+            "sha256": _sha256(path), "adler32": _adler32(path),
+            "source": "read-only GPFS archive mount",
+            "verified_utc": datetime.now(timezone.utc).isoformat()}
+    if write_cache:
+        cache_path.parent.mkdir(parents=True, exist_ok=True)
+        cache[key] = item
+        cache_path.write_text(json.dumps(cache, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    return item
+
+
+def raw_manifest(settings, run, runtime=None, *, write_cache=False):
+    """Build the exact write_job() manifest from the read-only archive mount."""
+    path = archive_raw_path(settings, run)
+    if not path.is_file():
+        return None, "raw_missing_from_archive"
+    cache_root = Path(runtime) if runtime is not None else Path(settings["runtime_dir"])
+    cache_path = cache_root / settings["archive"]["identity_cache"]
+    try:
+        identity = _cached_raw_identity(path, cache_path, write_cache=write_cache)
+    except (OSError, ValueError) as error:
+        return None, "raw_identity_unavailable:" + str(error)
+    url = raw_url(settings, run)
+    return {"url": url, "bytes": int(identity["bytes"]),
+            "sha256": identity["sha256"], "adler32": identity["adler32"]}, None
 
 def scheduler_provenance(settings):
     _, digest = load_htcondor()
@@ -196,20 +269,20 @@ def history_job(cluster, *, schedd=None):
 
 
 def existing_product(settings, run):
+    """Inspect only the read-only scheduler archive, never GFAL or worker paths."""
+    path = archive_product_path(settings, run)
     url = output_url(settings, run)
+    if not path.is_file():
+        return {"status": "absent", "url": url, "archive_path": str(path)}
     try:
-        stat = gfal("stat", url, missing=True)
-        if stat is None:
-            return {"status": "absent", "url": url}
-        match = re.search(r"(?m)^\s*Size:\s*(\d+)", stat)
-        adler = parse_checksum(gfal("sum", url, "ADLER32"), "ADLER32")
-        return {"status": "present_remote_identity_only", "url": url,
-                "bytes": int(match.group(1)) if match else None,
-                "adler32": adler, "action": "reconcile_and_skip"}
-    except Exception as error:
-        return {"status": "unavailable", "url": url, "error": str(error),
-                "action": "manual_reconciliation_required"}
-
+        stat = path.stat()
+        return {"status": "present_archive_identity", "url": url,
+                "archive_path": str(path), "bytes": stat.st_size,
+                "sha256": _sha256(path), "adler32": _adler32(path),
+                "action": "reconcile_and_skip"}
+    except OSError as error:
+        return {"status": "unavailable", "url": url, "archive_path": str(path),
+                "error": str(error), "action": "manual_reconciliation_required"}
 
 def _receipt_path(state):
     attempt_dir = Path(state["attempt_dir"])
@@ -261,16 +334,19 @@ def reconcile_state(settings, state, *, dry_run=False):
     queued, error = condor_ads("condor_q", f"ClusterId == {int(cluster)}")
     if error:
         return state, error
-    if queued:
+    if queued and queued[0].get("JobStatus") != 4:
         job = queued[0]
-        state = dict(state, phase={1: "idle", 2: "running", 5: "held"}.get(job.get("JobStatus"), "submitted"),
+        state = dict(state, phase={1: "idle", 2: "running", 5: "held", 6: "transferring", 7: "suspended"}.get(job.get("JobStatus"), "submitted"),
                      last_condor_status=job.get("JobStatus"), reconciled_utc=datetime.now(timezone.utc).isoformat())
         return state, None
-    completion, error = history_job(cluster)
-    if error:
-        return state, error
-    if completion is None:
-        return state, "cluster_missing_from_queue_and_history"
+    if queued and queued[0].get("JobStatus") == 4:
+        completion = queued[0]
+    else:
+        completion, error = history_job(cluster)
+        if error:
+            return state, error
+        if completion is None:
+            return state, "cluster_missing_from_queue_and_history"
     status = completion.get("JobStatus")
     if status == 4 and completion.get("ExitCode") == 0 and not completion.get("ExitBySignal"):
         receipt = _receipt_path(state)
@@ -311,6 +387,17 @@ def _retry_allowed(state, settings):
 
 def plan(settings, records, runtime, *, query_remote=True, dry_run=True):
     candidates, blocked = eligible_records(records, settings)
+    archive_info = None
+    if query_remote:
+        try:
+            archive_info = verify_archive_mount(settings)
+        except RuntimeError as error:
+            return {"stream": settings["stream"], "version": settings["version"],
+                    "captured_utc": datetime.now(timezone.utc).isoformat(), "dry_run": True,
+                    "queue_ok": False, "planning_blocked": "archive_mount_unavailable",
+                    "queue_inspection_error": str(error), "active_v32_jobs": None,
+                    "proposed_submissions": 0, "blocked_counts": blocked,
+                    "scheduler_provenance": scheduler_provenance(settings), "runs": []}
     states = read_states(runtime)
     rows = []
     provenance = scheduler_provenance(settings)
@@ -331,7 +418,8 @@ def plan(settings, records, runtime, *, query_remote=True, dry_run=True):
             queued_by_run.setdefault(int(job["FlashV32Run"]), []).append(job)
         except (KeyError, TypeError, ValueError):
             continue
-    active_count = len(queue)
+    active_statuses = {1, 2, 5, 6, 7}
+    active_count = sum(job.get("JobStatus") in active_statuses for job in queue)
     reconciled = {}
     for run, state in states.items():
         if run < 0:
@@ -347,9 +435,10 @@ def plan(settings, records, runtime, *, query_remote=True, dry_run=True):
         state = reconciled.get(run, states.get(run, {}))
         jobs = queued_by_run.get(run, [])
         product = existing_product(settings, run) if query_remote else {"status": "not_queried"}
-        manifest, manifest_error = raw_manifest(settings, run) if query_remote and product.get("status") == "absent" else (None, "not_needed")
+        manifest, manifest_error = (raw_manifest(settings, run, runtime, write_cache=True)
+                                    if query_remote and product.get("status") == "absent" else (None, "not_needed"))
         state_phase = state.get("phase")
-        occupied = bool(jobs) or state_phase in ACTIVE_PHASES
+        occupied = any(job.get("JobStatus") in active_statuses for job in jobs) or state_phase in ACTIVE_PHASES
         if state_phase == "failed":
             allowed, reason = _retry_allowed(state, settings)
             if not allowed:
@@ -359,7 +448,7 @@ def plan(settings, records, runtime, *, query_remote=True, dry_run=True):
         if eligible and proposed < int(settings["max_submit_per_cycle"]) and active_count + proposed < int(settings["max_active"]):
             action = "submit"
             proposed += 1
-        elif product.get("status") == "present_remote_identity_only":
+        elif product.get("status") in {"present_remote_identity_only", "present_archive_identity"}:
             action = "reconcile_existing_skip"
         elif product.get("status") == "unavailable":
             action = "remote_product_query_failed"
@@ -384,7 +473,7 @@ def plan(settings, records, runtime, *, query_remote=True, dry_run=True):
             "queue_ok": True, "active_v32_jobs": active_count,
             "configured_max_active": int(settings["max_active"]),
             "proposed_submissions": proposed, "blocked_counts": blocked,
-            "scheduler_provenance": provenance, "runs": rows}
+            "scheduler_provenance": provenance, "archive": archive_info, "runs": rows}
 
 
 def notify_failure(settings, runtime, run, title, message, reference):
@@ -394,6 +483,29 @@ def notify_failure(settings, runtime, run, title, message, reference):
     if webhook.is_file():
         Notifier(webhook, 0).fault(f"{settings['notifications']['incident_prefix']}:{run}", title, message, reference, run=run)
 
+
+
+def clean_source_snapshot(settings, runtime):
+    """Materialize an immutable detached worktree from committed HEAD only.
+
+    The configured checkout may contain unrelated analysis edits and operational
+    artifacts; they are never staged or packaged.
+    """
+    repo = Path(settings["source_repo"]).resolve()
+    try:
+        commit = subprocess.check_output(["git", "-C", str(repo), "rev-parse", "HEAD"], text=True).strip()
+    except (OSError, subprocess.CalledProcessError) as error:
+        raise RuntimeError(f"cannot resolve committed v3.2 source: {error}") from error
+    snapshot = Path(runtime) / "source-snapshots" / commit
+    if not (snapshot / ".git").exists():
+        snapshot.parent.mkdir(parents=True, exist_ok=True)
+        subprocess.run(["git", "-C", str(repo), "worktree", "add", "--detach", str(snapshot), commit],
+                       capture_output=True, text=True, check=True)
+    status = subprocess.run(["git", "-C", str(snapshot), "status", "--porcelain", "--untracked-files=all"],
+                            capture_output=True, text=True, check=True)
+    if status.stdout.strip():
+        raise RuntimeError(f"detached packaging worktree is dirty: {snapshot}")
+    return snapshot, commit
 
 def submit_one(settings, row, runtime):
     run = row["run"]
@@ -405,34 +517,36 @@ def submit_one(settings, row, runtime):
     attempt_number = int(prior.get("attempt_number", 0)) + 1
     attempt = uuid.uuid4().hex
     attempt_dir = run_dir / attempt
-    write_job(Path(settings["source_repo"]), run, manifest, attempt_dir,
-              Path(settings["production_config"]), "production")
-    (attempt_dir / "scheduler-provenance.json").write_text(json.dumps(
-        dict(row["scheduler_provenance"], run=run, attempt=attempt, raw_manifest_keys=sorted(manifest)),
-        indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    provenance = row["scheduler_provenance"]
+    intent = {"run": run, "stream": settings["stream"], "version": settings["version"],
+              "attempt": attempt, "attempt_number": attempt_number, "phase": "submission_intent",
+              "intent_utc": datetime.now(timezone.utc).isoformat(), "attempt_dir": str(attempt_dir),
+              "raw": manifest, "destination": output_url(settings, run),
+              "scheduler_provenance": provenance, "source_repo": str(settings["source_repo"])}
+    _write_state(state_path, intent)
     try:
-        result = subprocess.run(["condor_submit", "-spool", f"run{run:05d}.sub"], cwd=attempt_dir,
-                                capture_output=True, text=True, check=True)
+        snapshot, source_commit = clean_source_snapshot(settings, runtime)
+        write_job(snapshot, run, manifest, attempt_dir,
+                  snapshot / "config/root_v32_production.json", "production", attempt)
+        (attempt_dir / "scheduler-provenance.json").write_text(json.dumps(
+            dict(provenance, run=run, attempt=attempt, raw_manifest_keys=sorted(manifest)),
+            indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        schedd = load_htcondor()[0]["schedd"]
+        result = subprocess.run(["condor_submit", "-name", schedd, "-spool", f"run{run:05d}.sub"],
+                                cwd=attempt_dir, capture_output=True, text=True, check=True)
+        match = re.search(r"cluster\s+(\d+)", result.stdout, re.IGNORECASE)
+        if not match:
+            raise RuntimeError("condor_submit succeeded without a cluster id")
     except Exception as error:
-        state = {"run": run, "stream": settings["stream"], "version": settings["version"],
-                 "attempt": attempt, "attempt_number": attempt_number, "phase": "failed",
-                 "failed_utc": datetime.now(timezone.utc).isoformat(), "error": str(error),
-                 "destination": output_url(settings, run), "scheduler_provenance": row["scheduler_provenance"]}
-        _write_state(state_path, state)
+        failed = dict(intent, phase="failed", failed_utc=datetime.now(timezone.utc).isoformat(), error=str(error))
+        _write_state(state_path, failed)
         notify_failure(settings, runtime, run, "v3.2 submission failed", str(error), state_path)
         raise
-    match = re.search(r"cluster\s+(\d+)", result.stdout, re.IGNORECASE)
-    if not match:
-        raise RuntimeError("condor_submit succeeded without a cluster id")
-    state = {"run": run, "stream": settings["stream"], "version": settings["version"],
-             "attempt": attempt, "attempt_number": attempt_number, "cluster": int(match.group(1)),
-             "phase": "submitted", "submitted_utc": datetime.now(timezone.utc).isoformat(),
-             "submit_stdout": result.stdout, "submit_stderr": result.stderr, "attempt_dir": str(attempt_dir),
-             "raw": manifest, "destination": output_url(settings, run),
-             "scheduler_provenance": row["scheduler_provenance"]}
+    state = dict(intent, cluster=int(match.group(1)), phase="submitted",
+                 submitted_utc=datetime.now(timezone.utc).isoformat(),
+                 submit_stdout=result.stdout, submit_stderr=result.stderr, source_commit=source_commit)
     _write_state(state_path, state)
     return state
-
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__)
