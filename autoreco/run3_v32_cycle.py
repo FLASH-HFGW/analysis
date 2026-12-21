@@ -14,6 +14,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import sys
 import time
 import uuid
 import zlib
@@ -38,7 +39,7 @@ def load_settings(path):
                 "historical_backfill", "run_min", "run_max", "max_active",
                 "max_submit_per_cycle", "max_attempts", "retry_days", "runtime_dir",
                 "source_repo", "production_config", "raw", "output", "archive", "condor",
-                "notifications"}
+                "notifications", "timeouts"}
     if set(value) != required or value["schema"] != "flash-autoreco-v32-scheduler-v1":
         raise ValueError("invalid Revision 5 v3.2 scheduler configuration fields")
     if value["version"] != "3.2" or value["stream"] != "autoreco-v32":
@@ -61,6 +62,11 @@ def load_settings(path):
         raise ValueError("archive root must be an absolute path")
     if not archive.get("raw_directory") or not archive.get("production_directory") or not archive.get("identity_cache"):
         raise ValueError("archive paths are required")
+    timeouts = value["timeouts"]
+    for key in ("findmnt_seconds", "condor_query_seconds", "condor_history_seconds",
+                "condor_transfer_seconds", "condor_submit_seconds"):
+        if not isinstance(timeouts.get(key), (int, float)) or float(timeouts[key]) <= 0:
+            raise ValueError(f"invalid scheduler timeout: {key}")
     notifications = value["notifications"]
     if (not isinstance(notifications.get("state_file"), str)
             or not notifications["state_file"]
@@ -121,6 +127,16 @@ def eligible_records(records, settings):
     return sorted(result), dict(reasons)
 
 
+def _progress(operation, started, *, run=None, status="ok", detail=None):
+    record = {"operation": operation, "status": status,
+              "elapsed_seconds": round(time.monotonic() - started, 3)}
+    if run is not None:
+        record["run"] = int(run)
+    if detail is not None:
+        record["detail"] = str(detail)
+    print(json.dumps(record, sort_keys=True), file=sys.stderr, flush=True)
+
+
 def parse_checksum(output, algorithm):
     match = re.search(r"([0-9a-fA-F]{64}|[0-9a-fA-F]{8})\s*$", output.strip())
     if not match:
@@ -138,13 +154,16 @@ def archive_root(settings):
 
 
 def verify_archive_mount(settings):
+    started = time.monotonic()
     root = archive_root(settings)
     if not root.is_dir():
         raise RuntimeError(f"read-only archive mount is unavailable: {root}")
     try:
         result = subprocess.run(["findmnt", "-T", str(root), "-o", "OPTIONS", "-n"],
-                                capture_output=True, text=True, check=True)
-    except (OSError, subprocess.CalledProcessError) as error:
+                                capture_output=True, text=True, check=True,
+                                timeout=float(settings["timeouts"]["findmnt_seconds"]))
+    except (OSError, subprocess.SubprocessError) as error:
+        _progress("findmnt", started, status="failed", detail=error)
         raise RuntimeError(f"cannot verify archive mount: {error}") from error
     options = {item.strip() for item in result.stdout.strip().split(",")}
     if not ({"ro", "rw"} & options):
@@ -152,8 +171,10 @@ def verify_archive_mount(settings):
     # The mount may be rw for other site users. This lane has a strict
     # read-only contract: archive operations below only stat/read/hash files;
     # scheduler state and caches are required to live under runtime_dir.
-    return {"root": str(root), "read_only": "ro" in options and "rw" not in options,
+    info = {"root": str(root), "read_only": "ro" in options and "rw" not in options,
             "direct_writes_forbidden": True, "mount_options": sorted(options)}
+    _progress("findmnt", started, detail=info["mount_options"])
+    return info
 
 
 def assert_runtime_is_local(settings, runtime):
@@ -175,23 +196,20 @@ def archive_product_path(settings, run):
     return archive_root(settings) / settings["archive"]["production_directory"] / f"run{int(run):05d}_iq_v3.2.root"
 
 
-def _adler32(path):
-    checksum = 1
+def _stream_identity(path, *, run=None):
+    """Read an immutable archive object once and calculate both identities."""
+    started = time.monotonic()
+    sha = hashlib.sha256()
+    adler = 1
     with path.open("rb") as source:
         for block in iter(lambda: source.read(8 << 20), b""):
-            checksum = zlib.adler32(block, checksum)
-    return f"{checksum & 0xffffffff:08x}"
+            sha.update(block)
+            adler = zlib.adler32(block, adler)
+    _progress("archive_identity", started, run=run, detail=path)
+    return sha.hexdigest(), f"{adler & 0xffffffff:08x}"
 
 
-def _sha256(path):
-    digest = hashlib.sha256()
-    with path.open("rb") as source:
-        for block in iter(lambda: source.read(8 << 20), b""):
-            digest.update(block)
-    return digest.hexdigest()
-
-
-def _cached_raw_identity(path, cache_path, *, write_cache):
+def _cached_raw_identity(path, cache_path, *, write_cache, run=None):
     size = path.stat().st_size
     stamp = path.stat().st_mtime_ns
     cache = {}
@@ -205,9 +223,11 @@ def _cached_raw_identity(path, cache_path, *, write_cache):
     if (item.get("bytes") == size and item.get("mtime_ns") == stamp
             and HEX64.fullmatch(str(item.get("sha256", "")))
             and HEX8.fullmatch(str(item.get("adler32", "")))):
+        _progress("archive_identity_cache", time.monotonic(), run=run, detail="hit")
         return item
+    sha256, adler32 = _stream_identity(path, run=run)
     item = {"path": key, "bytes": size, "mtime_ns": stamp,
-            "sha256": _sha256(path), "adler32": _adler32(path),
+            "sha256": sha256, "adler32": adler32,
             "source": "read-only GPFS archive mount",
             "verified_utc": datetime.now(timezone.utc).isoformat()}
     if write_cache:
@@ -225,7 +245,7 @@ def raw_manifest(settings, run, runtime=None, *, write_cache=False):
     cache_root = Path(runtime) if runtime is not None else Path(settings["runtime_dir"])
     cache_path = cache_root / settings["archive"]["identity_cache"]
     try:
-        identity = _cached_raw_identity(path, cache_path, write_cache=write_cache)
+        identity = _cached_raw_identity(path, cache_path, write_cache=write_cache, run=run)
     except (OSError, ValueError) as error:
         return None, "raw_identity_unavailable:" + str(error)
     url = raw_url(settings, run)
@@ -260,17 +280,21 @@ def read_states(runtime):
     return result
 
 
-def condor_ads(command, constraint, *, schedd=None, limit=None):
+def condor_ads(command, constraint, *, schedd=None, limit=None, timeout=None):
     """Query HTCondor's JSON interface; never treat a failed query as empty."""
     if schedd is None:
         schedd = load_htcondor()[0]["schedd"]
     argv = [command, "-name", str(schedd), "-json", "-constraint", constraint]
     if limit is not None:
         argv.extend(["-limit", str(int(limit))])
+    started = time.monotonic()
     try:
-        result = subprocess.run(argv, capture_output=True, text=True, check=True)
-    except (OSError, subprocess.CalledProcessError) as error:
+        result = subprocess.run(argv, capture_output=True, text=True, check=True,
+                                timeout=float(timeout if timeout is not None else 30))
+    except (OSError, subprocess.SubprocessError) as error:
+        _progress(command, started, status="failed", detail=error)
         return [], f"{command}_unavailable:{error}"
+    _progress(command, started, detail=f"rows={len(result.stdout or '')}")
     try:
         rows = json.loads(result.stdout or "[]")
     except json.JSONDecodeError as error:
@@ -280,13 +304,13 @@ def condor_ads(command, constraint, *, schedd=None, limit=None):
     return rows, None
 
 
-def active_jobs(run=None, *, schedd=None):
+def active_jobs(run=None, *, schedd=None, timeout=None):
     constraint = "FlashV32Run isnt undefined" if run is None else f"FlashV32Run == {int(run)}"
-    return condor_ads("condor_q", constraint, schedd=schedd)
+    return condor_ads("condor_q", constraint, schedd=schedd, timeout=timeout)
 
 
-def history_job(cluster, *, schedd=None):
-    rows, error = condor_ads("condor_history", f"ClusterId == {int(cluster)} && ProcId == 0", schedd=schedd, limit=1)
+def history_job(cluster, *, schedd=None, timeout=None):
+    rows, error = condor_ads("condor_history", f"ClusterId == {int(cluster)} && ProcId == 0", schedd=schedd, limit=1, timeout=timeout)
     return (rows[0] if rows else None), error
 
 
@@ -298,9 +322,10 @@ def existing_product(settings, run):
         return {"status": "absent", "url": url, "archive_path": str(path)}
     try:
         stat = path.stat()
+        sha256, adler32 = _stream_identity(path, run=run)
         return {"status": "present_archive_identity", "url": url,
                 "archive_path": str(path), "bytes": stat.st_size,
-                "sha256": _sha256(path), "adler32": _adler32(path),
+                "sha256": sha256, "adler32": adler32,
                 "action": "reconcile_and_skip"}
     except OSError as error:
         return {"status": "unavailable", "url": url, "archive_path": str(path),
@@ -334,8 +359,11 @@ def transfer_data(settings, state):
     cluster = state.get("cluster")
     if cluster is None:
         raise ValueError("cannot transfer data without Condor cluster id")
+    started = time.monotonic()
     result = subprocess.run(["condor_transfer_data", "-name", load_htcondor()[0]["schedd"], str(cluster)],
-                            cwd=state["attempt_dir"], capture_output=True, text=True, check=True)
+                            cwd=state["attempt_dir"], capture_output=True, text=True, check=True,
+                            timeout=float(settings["timeouts"]["condor_transfer_seconds"]))
+    _progress("condor_transfer_data", started, run=state.get("run"))
     return result.stdout
 
 
@@ -353,7 +381,8 @@ def reconcile_state(settings, state, *, dry_run=False):
         if state.get("phase") in {"submitted", "running", "idle", "held", "validating"}:
             return state, "submission_has_no_cluster_id"
         return state, None
-    queued, error = condor_ads("condor_q", f"ClusterId == {int(cluster)}")
+    queued, error = condor_ads("condor_q", f"ClusterId == {int(cluster)}",
+                               timeout=settings["timeouts"]["condor_query_seconds"])
     if error:
         return state, error
     if queued and queued[0].get("JobStatus") != 4:
@@ -364,7 +393,7 @@ def reconcile_state(settings, state, *, dry_run=False):
     if queued and queued[0].get("JobStatus") == 4:
         completion = queued[0]
     else:
-        completion, error = history_job(cluster)
+        completion, error = history_job(cluster, timeout=settings["timeouts"]["condor_history_seconds"])
         if error:
             return state, error
         if completion is None:
@@ -425,7 +454,7 @@ def plan(settings, records, runtime, *, query_remote=True, dry_run=True):
     rows = []
     provenance = scheduler_provenance(settings)
     if query_remote:
-        queue, queue_error = active_jobs()
+        queue, queue_error = active_jobs(timeout=settings["timeouts"]["condor_query_seconds"])
     else:
         queue, queue_error = [], None
     if queue_error:
@@ -458,16 +487,21 @@ def plan(settings, records, runtime, *, query_remote=True, dry_run=True):
         state = reconciled.get(run, states.get(run, {}))
         jobs = queued_by_run.get(run, [])
         product = existing_product(settings, run) if query_remote else {"status": "not_queried"}
-        manifest, manifest_error = (raw_manifest(settings, run, runtime, write_cache=True)
-                                    if query_remote and product.get("status") == "absent" else (None, "not_needed"))
         state_phase = state.get("phase")
         occupied = any(job.get("JobStatus") in active_statuses for job in jobs) or state_phase in ACTIVE_PHASES
         if state_phase == "failed":
             allowed, reason = _retry_allowed(state, settings)
             if not allowed:
                 state = dict(state, phase=reason)
+        blocked_state = state.get("phase") in {"retry_exhausted", "retry_wait_window", "reconciled_existing"}
+        slot_available = (proposed < int(settings["max_submit_per_cycle"])
+                          and active_count + proposed < int(settings["max_active"]))
+        manifest, manifest_error = (raw_manifest(settings, run, runtime, write_cache=True)
+                                    if query_remote and product.get("status") == "absent"
+                                    and not occupied and not blocked_state and slot_available
+                                    else (None, "not_selected_for_submission"))
         eligible = (not occupied and product.get("status") == "absent" and manifest is not None
-                    and state.get("phase") not in {"retry_exhausted", "retry_wait_window", "reconciled_existing"})
+                    and not blocked_state)
         if eligible and proposed < int(settings["max_submit_per_cycle"]) and active_count + proposed < int(settings["max_active"]):
             action = "submit"
             proposed += 1
@@ -481,6 +515,8 @@ def plan(settings, records, runtime, *, query_remote=True, dry_run=True):
             action = "active_or_state_occupied"
         elif not query_remote:
             action = "remote_query_disabled"
+        elif not slot_available:
+            action = "not_submitted_limit"
         elif manifest_error:
             action = manifest_error
         else:
@@ -605,8 +641,11 @@ def submit_one(settings, row, runtime):
             dict(provenance, run=run, attempt=attempt, raw_manifest_keys=sorted(manifest)),
             indent=2, sort_keys=True) + "\n", encoding="utf-8")
         schedd = load_htcondor()[0]["schedd"]
+        started = time.monotonic()
         result = subprocess.run(["condor_submit", "-name", schedd, "-spool", f"run{run:05d}.sub"],
-                                cwd=attempt_dir, capture_output=True, text=True, check=False)
+                                cwd=attempt_dir, capture_output=True, text=True, check=False,
+                                timeout=float(settings["timeouts"]["condor_submit_seconds"]))
+        _progress("condor_submit", started, run=run, status="ok" if result.returncode == 0 else "failed")
         if result.returncode != 0:
             diagnostic = "\n".join(part for part in (result.stdout, result.stderr) if part)
             raise RuntimeError(f"condor_submit failed with exit {result.returncode}: {diagnostic}")

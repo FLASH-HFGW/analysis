@@ -36,6 +36,13 @@
     "workflow_classad": "autoreco-v32",
     "credential_service": "t1"
   },
+  "timeouts": {
+    "findmnt_seconds": 10,
+    "condor_query_seconds": 30,
+    "condor_history_seconds": 30,
+    "condor_transfer_seconds": 300,
+    "condor_submit_seconds": 120
+  },
   "notifications": {
     "enabled": true,
     "incident_prefix": "autoreco-v32",

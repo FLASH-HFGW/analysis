@@ -238,3 +238,13 @@ Notification state is local and v3.2-specific (`discord-notifications-v32.json`)
 Focused v3.2 scheduler/lifecycle tests: **19/19 PASS**; Python syntax and `git diff --check` pass. The archive RW policy and runtime guard are covered by regression tests. No v3.1 deployment, production ROOT, job, GPFS object or cron entry was modified.
 
 The 2026-12-21 live dry-run accepted the RW mount and populated 27 cached RAW identities before the external queue/product phase stopped responding; it was interrupted without submissions or notifications. Rerun it once on the UI host after confirming the configured schedd responds.
+
+## v3.2 scheduler planning optimization (2026-12-21)
+
+The v3.2 planning phase now uses configurable positive timeouts for `findmnt`, HTCondor queue/history queries, transfer retrieval and submission (`config/autoreco_run3_v32.json`, schema `flash-autoreco-v32-scheduler-v1`). External operations emit elapsed-time progress records to stderr and include the run number where applicable.
+
+Planning order is fail-closed and deliberately avoids unnecessary large-file reads: it verifies the archive mount and HTCondor queue first, reconciles durable v3.2 attempts, counts all active v3.2 jobs, checks existing v3.2 products and per-run active/state occupancy, then applies the submission limits. RAW identities are computed only for runs that are actually selected for submission. Each uncached RAW identity is produced by one streaming read updating SHA-256 and ADLER32 together; the persistent local identity cache is reused when size and mtime match. No scheduler operation writes to `/home/mazzitel/flash-data`; workers continue to use authenticated GFAL for RAW transfer and compact publication.
+
+Live read-only dry-run result: `queue_ok=true`, `active_v32_jobs=0`, configured `max_active=10`, archive mount verified (`rw` on this host, with direct writes forbidden), ten proposed submissions (`09667`–`09676`) and later rows marked `not_submitted_limit` without RAW hashing. The ten selected RAW identities were cache hits and were reported with exact size, SHA-256 and ADLER32; all inspected v3.2 destination products were absent. No job, notification, RAW file, ROOT file or GPFS object was modified.
+
+Focused scheduler regression suite: **21/21 PASS**; Python syntax, shell syntax and `git diff --check` pass. The v3.1 workflow, scientific settings, Google Sheets reconciliation and Discord notification paths are unchanged. Production remains disabled until the operator reviews the dry-run and explicitly enables a reviewed runtime configuration copy.

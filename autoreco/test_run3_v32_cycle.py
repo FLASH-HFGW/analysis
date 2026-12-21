@@ -142,10 +142,28 @@ class Run3V32LifecycleTests(unittest.TestCase):
             raw = Path(directory) / "run09664.mid.gz"; raw.write_bytes(b"cache me")
             cache = Path(directory) / "cache.json"
             first = lane._cached_raw_identity(raw, cache, write_cache=True)
-            with mock.patch.object(lane, "_sha256", side_effect=AssertionError("rehash")), mock.patch.object(lane, "_adler32", side_effect=AssertionError("read")):
+            with mock.patch.object(lane, "_stream_identity", side_effect=AssertionError("rehash")):
                 second = lane._cached_raw_identity(raw, cache, write_cache=True)
             self.assertEqual(first["sha256"], second["sha256"])
 
+
+    def test_raw_hashing_is_deferred_when_no_submission_slot_exists(self):
+        settings = dict(self.settings, max_active=1)
+        records = [{"run": 9667, "filename": "run09667.mid.gz", "rucio_status": 0}]
+        with tempfile.TemporaryDirectory() as directory, \
+             mock.patch.object(lane, "active_jobs", return_value=([{"FlashV32Run": 9000, "JobStatus": 2}], None)), \
+             mock.patch.object(lane, "existing_product", return_value={"status": "absent"}), \
+             mock.patch.object(lane, "raw_manifest", side_effect=AssertionError("RAW hashed despite no slot")):
+            result = lane.plan(settings, records, Path(directory), query_remote=True)
+        self.assertEqual(result["runs"][0]["action"], "not_submitted_limit")
+
+    def test_condor_query_uses_configured_timeout(self):
+        completed = mock.Mock(stdout="[]")
+        with mock.patch.object(lane.subprocess, "run", return_value=completed) as run:
+            rows, error = lane.condor_ads("condor_q", "true", timeout=7)
+        self.assertIsNone(error)
+        self.assertEqual(rows, [])
+        self.assertEqual(run.call_args.kwargs["timeout"], 7.0)
 
     def test_condor_uses_configured_schedd_and_json(self):
         completed = mock.Mock(stdout='[{"ClusterId": 1, "JobStatus": 2}]')
