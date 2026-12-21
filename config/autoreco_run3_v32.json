@@ -1,0 +1,43 @@
+{
+  "schema": "flash-autoreco-v32-scheduler-v1",
+  "enabled": false,
+  "stream": "autoreco-v32",
+  "version": "3.2",
+  "activation_boundary": 6753,
+  "historical_backfill": false,
+  "run_min": 6753,
+  "run_max": null,
+  "max_active": 10,
+  "max_submit_per_cycle": 10,
+  "max_attempts": 2,
+  "retry_days": 7,
+  "runtime_dir": "/home/mazzitel/analysis-runtime/autoreco/Run3-v32",
+  "source_repo": "/home/mazzitel/HFGW/analysis-v32",
+  "production_config": "/home/mazzitel/HFGW/analysis-v32/config/root_v32_production.json",
+  "raw": {
+    "endpoint": "davs://xfer-archive.cr.cnaf.infn.it:8443",
+    "directory": "flash/data/LNF",
+    "release_field": "rucio_status",
+    "required_release_value": 0,
+    "checksum_source": "GFAL remote gfal-sum",
+    "sha256_algorithm": "SHA256",
+    "adler32_algorithm": "ADLER32",
+    "require_sha256": true
+  },
+  "output": {
+    "endpoint": "davs://xfer-archive.cr.cnaf.infn.it:8443",
+    "directory": "flash/analysis/autoreco/Run3/v3.2",
+    "filename": "runNNNNN_iq_v3.2.root",
+    "collision_policy": "reject_incompatible_existing",
+    "receipt_suffix": ".publication.json"
+  },
+  "condor": {
+    "spool": true,
+    "workflow_classad": "autoreco-v32",
+    "credential_service": "t1"
+  },
+  "notifications": {
+    "enabled": true,
+    "incident_prefix": "autoreco-v32"
+  }
+}

@@ -171,3 +171,35 @@ The reports recover the six-channel ADC scale (`6.103608758678569e-05 V/count`),
 Representative report results: Run 06753 native PSD integrated RMS is 32.987 mV, 22.839 mV and 10.724 mV for TM010/TM011/TM012; Run 06890 is 32.592 mV, 23.062 mV and 9.742 mV. All native PSDs have 5,000,000 finite positive bins; 10 Hz, 100 Hz and 305.17578125 Hz rebins conserve integrated power to approximately 1.2e-15 relative error or better. The matched browser ranks all candidates and uses exact retained ADC offsets; offline coincidence summaries use segment/sample coordinates, never shared snippet IDs, and do not claim statistical significance.
 
 Focused inspector tests: `campaign.root_v32.test_inspect_root_v32`, **4/4 PASS**; `py_compile` and `git diff --check` PASS. No RAW, projection, publication, production ROOT or HTCondor operation was performed by the inspector. Existing production ROOT files and all prior diagnostic artifacts remain unchanged.
+
+## Parallel Revision 5 autoreco stream (2026-12-21)
+
+Revision 5 real-data pilots for Runs 06753 and 06890 are complete, independently validated and published to GPFS under `flash/analysis/autoreco/Run3/v3.2/`. The v3.1 autoreco workflow remains authoritative and unchanged.
+
+A separate v3.2 scheduling lane is implemented in `autoreco/run3_v32_cycle.py`, configured by `config/autoreco_run3_v32.json`, and invoked manually through `autoreco/run_autoreco_v32_configured.sh`. It reuses `campaign/root_v32/generate_submission.py` and the validated `campaign/root_v32/stage2_worker.sh`/worker. It has separate runtime state, per-run attempts, locks, logs and retry accounting; it never reads or writes v3.1 `reco_done`, `reco_version` or `reco_output_path` fields.
+
+The lane defaults to disabled, activation boundary 6753, no historical backfill, maximum 10 concurrent jobs and maximum 10 submissions per cycle. It discovers released RAW rows independently of v3.1 completion, checks existing v3.2 destinations, avoids duplicate active/state attempts, and skips existing products for reconciliation rather than overwriting them. Notifications use the existing `Notifier` with a distinct `autoreco-v32` incident prefix.
+
+RAW identity is fail-closed. The authoritative manifest source is the remote GFAL endpoint: `gfal-stat` supplies size and `gfal-sum SHA256` plus `gfal-sum ADLER32` supply checksums. If remote SHA-256 is unsupported or unavailable, the run is blocked; no checksum is invented and no weaker identity is substituted. The worker still verifies the downloaded RAW against the transferred SHA-256 manifest and publishes only the independently validated compact ROOT through the existing atomic size/ADLER32 workflow.
+
+The read-only dry-run performs no local runtime or lock writes. It reports eligible runs, v3.1 fields for audit only, v3.2 active jobs/state, existing products, checksum blockers, proposed submissions and exact v3.2 destinations. No active cron entry was modified and no job was submitted by this change.
+
+Focused tests: new v3.2 scheduler suite **6/6 PASS**; existing autoreco suite **38/38 PASS**; syntax, shell syntax and `git diff --check` pass. The no-network fixture dry-run correctly refused to propose a job when remote identity checks were disabled.
+
+Operator commands:
+
+```bash
+# Read-only production-host dry-run; requires the existing CredMon credential for GFAL queries.
+export AUTORECO_V32_CONFIG=/home/mazzitel/HFGW/analysis/config/autoreco_run3_v32.json
+/home/mazzitel/HFGW/analysis/autoreco/run_autoreco_v32_configured.sh --dry-run
+
+# Prepare an activation copy outside Git, review/edit its range and limits, then enable it explicitly.
+cp /home/mazzitel/HFGW/analysis/config/autoreco_run3_v32.json /home/mazzitel/analysis-runtime/autoreco/run3_v32.json
+python3 -c 'import json; from pathlib import Path; p=Path("/home/mazzitel/analysis-runtime/autoreco/run3_v32.json"); x=json.loads(p.read_text()); x["enabled"]=True; p.write_text(json.dumps(x, indent=2)+"\\n")'
+export AUTORECO_V32_CONFIG=/home/mazzitel/analysis-runtime/autoreco/run3_v32.json
+/home/mazzitel/HFGW/analysis/autoreco/run_autoreco_v32_configured.sh --dry-run
+# Only after reviewing that output:
+/home/mazzitel/HFGW/analysis/autoreco/run_autoreco_v32_configured.sh --activate
+```
+
+Activation is deliberately separate from the existing v3.1 cron and does not enable historical backfill unless the copied runtime configuration explicitly sets `historical_backfill=true`.
