@@ -248,3 +248,70 @@ Planning order is fail-closed and deliberately avoids unnecessary large-file rea
 Live read-only dry-run result: `queue_ok=true`, `active_v32_jobs=0`, configured `max_active=10`, archive mount verified (`rw` on this host, with direct writes forbidden), ten proposed submissions (`09667`–`09676`) and later rows marked `not_submitted_limit` without RAW hashing. The ten selected RAW identities were cache hits and were reported with exact size, SHA-256 and ADLER32; all inspected v3.2 destination products were absent. No job, notification, RAW file, ROOT file or GPFS object was modified.
 
 Focused scheduler regression suite: **21/21 PASS**; Python syntax, shell syntax and `git diff --check` pass. The v3.1 workflow, scientific settings, Google Sheets reconciliation and Discord notification paths are unchanged. Production remains disabled until the operator reviews the dry-run and explicitly enables a reviewed runtime configuration copy.
+
+## Closing operational and scientific checkpoint — 2026-12-21
+
+**Resume from this section first.** Earlier sections document historical development and may contain superseded settings or blocked deployment states. Production science remains Revision 5; no further changes to event selection, FFT normalization, timing, matched templates, or ROOT schema are proposed before the next scientific review.
+
+### Verified production state
+
+- Scheduler/software baseline: `87ebfdddbad9eb11a1e76f443e0420da04104806` on `experimental/root-v32`. Successful real dry-run: queue inspection PASS, 0 initially active v3.2 jobs, 10 selected with cached exact RAW SHA-256/ADLER32/size, no existing v3.2 products for selected runs. Scheduler tests 21/21 PASS; CVMFS-only environment.
+- First activation on the UI submitted runs 09667–09676, clusters 13351–13360, all ten `JobStatus=4`, `ExitCode=0`. All ten compact ROOTs appeared at the canonical GPFS location; sizes 64,347,156–65,553,881 bytes. Two earlier pilot products 06753 and 06890 are preserved.
+- Second real activation: retrieved ten worker receipts using `condor_transfer_data`; all ten durable states `verified`, `validation=PASS`, `publication=PASS`, existing archive identities present. Google Sheets reconciliation reported `{"errors":[],"skipped":0,"updated":10}`, creating independent columns `reco_v32_done`, `reco_v32_version`, `reco_v32_output_path` (columns 19–21). Then successfully submitted ten further runs 09677–09686. Do not infer completion of these ten from submission alone.
+- Evidence: operator terminal transcript in project Library `Pasted text(1).txt` (libfile_79cd0f1119e08191ae9bd8baee0a3967). It contains the full second-cycle plan and reconciliation evidence. The v3.1 production workflow was intentionally left unchanged; some v3.2 verified runs had v3.1 reconstructions still pending, demonstrating independent eligibility.
+- User subsequently proposed/approved operational JSON with `enabled=true`, `activation_boundary=9667`, `historical_backfill=true`, `run_min=6753`, `run_max=null`, `max_active=40`, `max_submit_per_cycle=40`, `max_attempts=2`, `retry_days=7`. User reports 50 nodes available; actual concurrent job slots and contention with v3.1 need monitoring. The actual saved runtime configuration and installed crontab were not independently inspected after this change; verify on UI before assuming the backfill is running. Scheduler sorts by run number, so historical recovery may delay newer runs. At a mean 42.8 min/job, 3,000 eligible jobs are theoretically ~53.5 hours at 40 continuously running slots, excluding contention, queue and staging overhead. About 195 GB compact ROOT output at 65 MB/run; actual eligible count depends on logbook/released RAW/existing products.
+
+### Current deployment and configuration — authoritative paths
+
+- v3.1 checkout: `/home/mazzitel/HFGW/analysis`; do not replace or alter its cron, fields or scientific configuration.
+- v3.2 checkout: `/home/mazzitel/HFGW/analysis-v32` (separate branch/worktree). Launcher `autoreco/run_autoreco_v32_configured.sh`.
+- Live scheduler settings: `/home/mazzitel/analysis-runtime/autoreco/run3_v32.json` (runtime copy of tracked `config/autoreco_run3_v32.json`). Local state, per-attempt manifests/receipts, notification state, cached RAW identities and logs under `/home/mazzitel/analysis-runtime/autoreco/Run3-v32/`.
+- Scientific production: `config/root_v32_production.json` (schema `root-v32-production-5`). Scheduler packages it from a clean detached snapshot of committed HEAD, not arbitrary unstaged changes. A scientific settings change must be explicitly tested and committed; per-job resolved `run-config.json`, source commit and hashes are preserved.
+- Scientific analysis/report: `config/inspect_root_v32.json` and `examples/inspect_root_v32.py`; pre-existing inspector/config edits may still be unstaged. Do not stage unrelated changes or diagnostic artifacts.
+- Shared HTCondor `config/htcondor.json`: schedd `condor.psge.cloud.infn.it`, OAuth service `t1`, permissions `profile,email,openid,offline_access`, `YES/ON_EXIT`.
+- **Mandatory storage policy:** scheduler may only read/stat/hash the mounted archive `/home/mazzitel/flash-data` (mount may be rw); never create, modify, rename or remove via this mount. Workers must not access the mount. RAW retrieval and all remote publication via authenticated GFAL only, size/SHA-256 verification of downloaded RAW, independent compact validator, atomic promotion and verified size/ADLER32; never silently overwrite existing incompatible products. Canonical remote: `davs://xfer-archive.cr.cnaf.infn.it:8443/flash/analysis/autoreco/Run3/v3.2/runNNNNN_iq_v3.2.root`.
+- Scheduler reads released rows from Google Sheets, writes only the three independent v3.2 fields after verified production receipt; notification infrastructure shares the existing Discord webhook with independent incident state and safe IAM authorization links. No per-success spam.
+- Proposed cron cadence 5 minutes with a separate nonblocking local `.cron.lock` and log `Run3-v32/cron.log`; confirmation of installation is pending. Preserve the existing v3.1 crontab. Check `crontab -l` and the live JSON on resume. Manual commands:
+
+```bash
+export AUTORECO_V32_CONFIG=/home/mazzitel/analysis-runtime/autoreco/run3_v32.json
+/home/mazzitel/HFGW/analysis-v32/autoreco/run_autoreco_v32_configured.sh --dry-run
+# --activate performs reconciliation and submission, not cron installation.
+condor_q -name condor.psge.cloud.infn.it -constraint 'FlashV32Run isnt undefined' \
+    -af:h ClusterId ProcId FlashV32Run JobStatus ExitCode RemoteWallClockTime RemoteUserCpu MemoryUsage
+```
+
+- Two diagnostics labels in reported plan still need correction: `dry_run:true` even during activation, and `checksum_source: GFAL remote gfal-sum` when scheduler computes exact source identity on the mounted archive in one read. These are provenance/reporting mismatches, not permission to change storage or scientific behavior. Audit completed-job cleanup and local log retention over several cron cycles; do not remove jobs or files before receipts are verified.
+
+### Open operational question — why slower than pilots?
+
+Pilot 06753/06890 wall times 1582/1567 s and RemoteUserCpu 1178/1174 s respectively (~26.2 min wall, ~19.6 min user CPU). First 10 automated production jobs:
+
+| Run | Remote wall s | Remote user CPU s | Remote system CPU s |
+|---|---:|---:|---:|
+| 09667 | 1878 | 1584 | 168 |
+| 09668 | 2237 | 1863 | 214 |
+| 09669 | 3026 | 1284 | 133 |
+| 09670 | 3044 | 1279 | 149 |
+| 09671 | 3340 | 1330 | 167 |
+| 09672 | 1886 | 1581 | 144 |
+| 09673 | 2497 | 2049 | 228 |
+| 09674 | 2805 | 2288 | 278 |
+| 09675 | 2827 | 1836 | 215 |
+| 09676 | 2136 | 1737 | 249 |
+
+Mean 2567.6 s (42.79 min) wall, 1683.1 s (28.05 min) user CPU, 1877.6 s (31.29 min) user+system; wall increased ~63% relative to pilots. Example 09671 CPU efficiency ~45% vs 09667 ~93%, 09674 ~91%. Both increased CPU time and variable non-CPU time are observed. Cause is NOT established. Compare actual receipt stage metrics and native logs without rereading RAW, correlate worker host and software/config identity, acquisition samples/threshold counts, RAW retrieval/decompression, baseline FFT/statistics, adaptive filter, serialization, validation and publication. Distinguish total wall, user CPU, system CPU, I/O/wait; note not all stages have independent timers, add instrumentation only if needed. Build read-only benchmarking summary across pilots/production/backfill, stratify by node and load; no scientific optimization until measured.
+
+### Scientific acceptance and open questions for the next chat
+
+1. **PSD and noise-temperature normalization.** Native double-sided complex I/Q 1 Hz rectangular PSD has 5,000,000 float32 bins per mode; pilot Parseval ratio ~1.000000125, acquisition 209.7152 s vs complete-window exposure 209 s. Rebin conservatively offline, including 305.17578125 Hz; no per-window FFT matrix is stored. Establish physical PSD units, 50-ohm and I/Q power conventions, chain gain, calibration reference plane and frequency-dependent k-factor, separate per-mode calibrations. Existing normalization discussion concerned TM010 only; trial shared `k_factor_Mode0_2026-12-19_10-47-42.txt` under `flash/data/LNF/calib/` was not verified (prior GFAL 404). It is a provisional choice, not a validated calibration for TM011/TM012. Never invent absent curves or label uncalibrated data as kelvin.
+2. **VNA online calibrations** are recoverable from `Calibration/Attributes` embedded `odb_fields_json` and raw BOR/EOR ODB snapshots. Inspector `vna_fit_audit` prefers BOR, falls back to EOR, parses `/Equipment/VNA/Fit/Result_mode1`, `Result_mode2`, `Result_mode3` for TM010/011/012; f0, Q0, beta1, beta2, parameter errors, reduced chi2, fit-valid flags if present. Derived QL=Q0/(1+beta1+beta2), tau_amplitude=QL/(pi*f0), tau_energy=QL/(2*pi*f0). Compare online vs independent offline fits, check timestamp/run association and missing/invalid fits, quantify drift and template mismatch. VNA is diagnostic-only in R5; fixed matched decay defaults 0.8/0.8/0.4 us and SNR 6 are not automatically replaced by fit results. These snapshots are not continuous VNA measurement history.
+3. **Threshold/matched validation.** Default single threshold list [5,7,9] RMS; independent causal adaptive noise-rejection setting 3 RMS must not be interpreted as catalog threshold. Pilot counts at 5 RMS (TM010/TM011/TM012): run 06753 = 149519/1309/5467; run 06890 = 161945/1068/4282. Large TM010 tail population, matched counts 132/248. Investigate actual amplitude/RMS definition, non-Gaussian tails, drift, interference, I/Q covariance, causal normalization and event rates. Estimate matched filter efficiency and false alarm rates using injections/background, not simply SNR ranking. Retain only adaptive matched event ADC snippets of all six channels; threshold events retain searchable times and statistics. Evaluate template tau and IF from VNA/LO data before any production change.
+4. **Offline coincidences.** Majority 2-of-3 (TM010, TM011, TM012), configurable windows, distinguish threshold–threshold, threshold–matched and matched–matched, deduplicate appropriately by segment/sample coordinates across distinct modes, separate tiers and methods; quantify accidentals with time shifts preserving live exposure and nonstationarity. Coincidence is not significance. No online derived coincidence catalogs are needed. Compare peak amplitudes, phases and SNR of coincident events against random-noise and all-event distributions; visualize selected matched snippets in amplitude/phase/IQ for all three modes. No waveform reconstruction for threshold-only events unless covered by a retained snippet.
+5. **Timing.** SPGP PPS missing near 95 s in block 452, verified identical between v3.1/v3.2 on two pilots and same gap/cross-boundary pattern on 20 sampled historic v3.1 runs. Upstream acquisition/bank problem strongly supported; absolute UTC unanchored, no silently inserted pulse or claimed GPS precision. Relative sample coordinates enable within-run coincidences; correct/validate upstream separately. Preserve raw timing evidence and quality flags for future UTC mapping.
+6. **Noise, phase, stability.** Use stored statistics, histograms, covariances, constellation distributions, exact random six-channel ADC snippets and matched snippets. 209 random 1 ms snippets = 0.209 s (~0.1% acquisition); assess representativeness and overlap flags. Need clear three-mode constellation and phase diagnostics, event and noise overlays, spectra full and zoom with calibrated temperature axes when available. Run-average PSD and stored windows cannot recover continuous phase or full time-resolved spectrogram; 209 independent 1 Hz FFT windows or 305 Hz per-window spectra are not archived. Do not silently substitute synthetic waveforms/spectrograms.
+7. **Scientific report and inspector.** End-user wants focused spectra with dual scales, phase, clear constellations, amplitude/phase/IQ for representative matched events in all modes, distributions and coincidences, rather than a generic HTML inventory. Prior report raised `KeyError: 'policy'` in final summary printing; inspector changes may be unstaged (verify current checkout). Use real examples from run 06753 and later production. Ten-slide English deck `FLASH_ROOT_v3.2_Revision5.pptx` in project Library (libfile_84fbded4db2881918536fcddd67fc669) summarizes format and representative events.
+
+### Next session
+
+First verify the runtime JSON/crontab and current queue/product/logbook status on UI. Then do performance benchmarking from receipts and report on VNA/PSD calibration and event science using existing ROOTs. Keep production Revision 5 running and stable; do not reprocess RAW or alter the scientific contract without explicit review. Update this checkpoint after decisions and measured results. Record verified evidence separately from hypotheses and pending actions.
