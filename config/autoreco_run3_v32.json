@@ -38,7 +38,8 @@
   },
   "notifications": {
     "enabled": true,
-    "incident_prefix": "autoreco-v32"
+    "incident_prefix": "autoreco-v32",
+    "state_file": "discord-notifications-v32.json"
   },
   "archive": {
     "root": "/home/mazzitel/flash-data",

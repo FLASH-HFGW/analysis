@@ -18,11 +18,12 @@ import time
 import uuid
 import zlib
 
-from googletool import open_google_sheet, read_all_records
+from googletool import (build_sheet_index, ensure_column, open_google_sheet,
+                        read_all_records, update_fields)
 from run3_storage import gfal
 from campaign.htcondor_config import load as load_htcondor
 from campaign.root_v32.generate_submission import write_job
-from notify import Notifier
+from notify import Notifier, approval_message, approval_url, diagnostic_excerpt
 
 RUN_RE = re.compile(r"run(\d{5})\.mid\.gz$")
 HEX64 = re.compile(r"^[0-9a-f]{64}$")
@@ -60,6 +61,11 @@ def load_settings(path):
         raise ValueError("archive root must be an absolute path")
     if not archive.get("raw_directory") or not archive.get("production_directory") or not archive.get("identity_cache"):
         raise ValueError("archive paths are required")
+    notifications = value["notifications"]
+    if (not isinstance(notifications.get("state_file"), str)
+            or not notifications["state_file"]
+            or Path(notifications["state_file"]).name != notifications["state_file"]):
+        raise ValueError("v3.2 notification state_file must be a local filename")
     return value
 
 
@@ -141,9 +147,24 @@ def verify_archive_mount(settings):
     except (OSError, subprocess.CalledProcessError) as error:
         raise RuntimeError(f"cannot verify archive mount: {error}") from error
     options = {item.strip() for item in result.stdout.strip().split(",")}
-    if "ro" not in options:
-        raise RuntimeError(f"archive mount is not read-only: {result.stdout.strip()}")
-    return {"root": str(root), "read_only": True, "mount_options": sorted(options)}
+    if not ({"ro", "rw"} & options):
+        raise RuntimeError(f"archive mount access mode is unavailable: {result.stdout.strip()}")
+    # The mount may be rw for other site users. This lane has a strict
+    # read-only contract: archive operations below only stat/read/hash files;
+    # scheduler state and caches are required to live under runtime_dir.
+    return {"root": str(root), "read_only": "ro" in options and "rw" not in options,
+            "direct_writes_forbidden": True, "mount_options": sorted(options)}
+
+
+def assert_runtime_is_local(settings, runtime):
+    """Prevent scheduler state/cache writes from ever targeting the archive."""
+    runtime = Path(runtime).resolve()
+    archive = archive_root(settings).resolve()
+    try:
+        runtime.relative_to(archive)
+    except ValueError:
+        return runtime
+    raise RuntimeError(f"v3.2 runtime must not be under the GPFS archive mount: {runtime}")
 
 
 def archive_raw_path(settings, run):
@@ -218,7 +239,8 @@ def scheduler_provenance(settings):
             "adler32_algorithm": settings["raw"]["adler32_algorithm"],
             "htcondor_schedd": load_htcondor()[0]["schedd"],
             "htcondor_config_sha256": digest,
-            "stream": settings["stream"]}
+            "stream": settings["stream"],
+            "archive_direct_writes_forbidden": True}
 
 
 def runtime_local(path):
@@ -386,6 +408,7 @@ def _retry_allowed(state, settings):
 
 
 def plan(settings, records, runtime, *, query_remote=True, dry_run=True):
+    assert_runtime_is_local(settings, runtime)
     candidates, blocked = eligible_records(records, settings)
     archive_info = None
     if query_remote:
@@ -479,9 +502,59 @@ def plan(settings, records, runtime, *, query_remote=True, dry_run=True):
 def notify_failure(settings, runtime, run, title, message, reference):
     if not settings["notifications"].get("enabled", True):
         return
-    webhook = runtime.parent / "discord-notifications.json"
-    if webhook.is_file():
-        Notifier(webhook, 0).fault(f"{settings['notifications']['incident_prefix']}:{run}", title, message, reference, run=run)
+    state_path = runtime / settings["notifications"]["state_file"]
+    approval = approval_url(message)
+    safe_message = approval_message(message, approval) if approval else diagnostic_excerpt(message)
+    Notifier(state_path, 0).fault(f"{settings['notifications']['incident_prefix']}:{run}", title,
+                                  safe_message, reference, run=run, approval=approval)
+
+
+def notify_recovery(settings, runtime, run, reference):
+    if not settings["notifications"].get("enabled", True):
+        return
+    state_path = runtime / settings["notifications"]["state_file"]
+    Notifier(state_path, 0).resolved(f"{settings['notifications']['incident_prefix']}:{run}",
+                                     "v3.2 autoreco recovered",
+                                     "Validated production-compact publication is available.",
+                                     reference, run=run)
+
+
+def reconcile_logbook(settings, result, *, dry_run=False):
+    """Idempotently write only v3.2 fields after a validated publication."""
+    if dry_run:
+        return {"updated": 0, "skipped": 0, "errors": []}
+    verified = [row for row in result.get("runs", [])
+                if row.get("state", {}).get("phase") == "verified"]
+    if not verified:
+        return {"updated": 0, "skipped": 0, "errors": []}
+    worksheet = open_google_sheet()
+    for field in ("reco_v32_done", "reco_v32_version", "reco_v32_output_path"):
+        ensure_column(worksheet, field)
+    headers = worksheet.row_values(1)
+    index = build_sheet_index(worksheet)
+    updated = skipped = 0
+    errors = []
+    for row in verified:
+        filename = str(row.get("filename", "")).strip()
+        entry = index.get(filename)
+        if entry is None:
+            errors.append(f"run {row['run']}: logbook row not found for {filename}")
+            continue
+        record = entry["record"]
+        values = {"reco_v32_done": 1, "reco_v32_version": settings["version"],
+                  "reco_v32_output_path": row["v32_destination"]}
+        changes = {field: value for field, value in values.items()
+                   if str(record.get(field, "")).strip() != str(value)}
+        if changes:
+            update_fields(worksheet, headers, entry["row"], changes)
+            updated += 1
+        else:
+            skipped += 1
+        notify_recovery(settings, Path(settings["runtime_dir"]), row["run"],
+                        Path(row["state"]["receipt"]))
+    if errors:
+        raise RuntimeError("Google Sheets v3.2 reconciliation failed: " + "; ".join(errors))
+    return {"updated": updated, "skipped": skipped, "errors": errors}
 
 
 
@@ -533,7 +606,10 @@ def submit_one(settings, row, runtime):
             indent=2, sort_keys=True) + "\n", encoding="utf-8")
         schedd = load_htcondor()[0]["schedd"]
         result = subprocess.run(["condor_submit", "-name", schedd, "-spool", f"run{run:05d}.sub"],
-                                cwd=attempt_dir, capture_output=True, text=True, check=True)
+                                cwd=attempt_dir, capture_output=True, text=True, check=False)
+        if result.returncode != 0:
+            diagnostic = "\n".join(part for part in (result.stdout, result.stderr) if part)
+            raise RuntimeError(f"condor_submit failed with exit {result.returncode}: {diagnostic}")
         match = re.search(r"cluster\s+(\d+)", result.stdout, re.IGNORECASE)
         if not match:
             raise RuntimeError("condor_submit succeeded without a cluster id")
@@ -574,6 +650,8 @@ def main(argv=None):
         print(json.dumps(result, indent=2, sort_keys=True))
         if not result.get("queue_ok"):
             raise RuntimeError(result["queue_inspection_error"])
+        sheet_result = reconcile_logbook(settings, result, dry_run=False)
+        print(json.dumps({"logbook_reconciliation": sheet_result}, sort_keys=True))
         for row in result["runs"]:
             if row["action"] == "submit":
                 submit_one(settings, row, runtime)

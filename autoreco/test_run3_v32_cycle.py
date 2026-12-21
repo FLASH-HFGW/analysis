@@ -86,11 +86,56 @@ class Run3V32LifecycleTests(unittest.TestCase):
             self.assertTrue((Path(directory) / self.settings["archive"]["identity_cache"]).is_file())
             self.assertEqual(lane.scheduler_provenance(self.settings)["checksum_source"], "GFAL remote gfal-sum")
 
-    def test_archive_mount_requires_read_only(self):
-        completed = mock.Mock(stdout="ro,nosuid,nodev\n")
+    def test_archive_mount_allows_rw_but_forbids_direct_writes(self):
+        completed = mock.Mock(stdout="rw,nosuid,nodev\n")
         with mock.patch.object(lane.subprocess, "run", return_value=completed):
             info = lane.verify_archive_mount(self.settings)
-        self.assertTrue(info["read_only"])
+        self.assertFalse(info["read_only"])
+        self.assertTrue(info["direct_writes_forbidden"])
+
+    def test_runtime_cannot_be_under_archive_mount(self):
+        with self.assertRaises(RuntimeError):
+            lane.assert_runtime_is_local(self.settings, "/home/mazzitel/flash-data/runtime")
+
+
+    def test_logbook_reconciliation_updates_only_v32_fields_and_is_idempotent(self):
+        class Worksheet:
+            def row_values(self, row):
+                return ["filename", "reco_done", "reco_version", "reco_output_path",
+                        "reco_v32_done", "reco_v32_version", "reco_v32_output_path"]
+        worksheet = Worksheet()
+        record = {"filename": "run09667.mid.gz", "reco_done": 1, "reco_version": "3.1",
+                  "reco_output_path": "v31", "reco_v32_done": "", "reco_v32_version": "",
+                  "reco_v32_output_path": ""}
+        result = {"runs": [{"run": 9667, "filename": record["filename"],
+                            "v32_destination": lane.output_url(self.settings, 9667),
+                            "state": {"phase": "verified", "receipt": "/tmp/receipt.json"}}]}
+        with mock.patch.object(lane, "open_google_sheet", return_value=worksheet), \
+             mock.patch.object(lane, "ensure_column", return_value=worksheet.row_values(1)), \
+             mock.patch.object(lane, "build_sheet_index", return_value={record["filename"]: {"row": 2, "record": record}}), \
+             mock.patch.object(lane, "update_fields") as update, \
+             mock.patch.object(lane, "notify_recovery"):
+            first = lane.reconcile_logbook(self.settings, result)
+            self.assertEqual(first["updated"], 1)
+            fields = set(update.call_args.args[3])
+            self.assertEqual(fields, {"reco_v32_done", "reco_v32_version", "reco_v32_output_path"})
+            record.update({"reco_v32_done": 1, "reco_v32_version": "3.2",
+                           "reco_v32_output_path": result["runs"][0]["v32_destination"]})
+            second = lane.reconcile_logbook(self.settings, result)
+        self.assertEqual(second["skipped"], 1)
+        self.assertEqual(update.call_count, 1)
+
+    def test_logbook_reconciliation_skips_unpublished_state(self):
+        with mock.patch.object(lane, "open_google_sheet") as opened:
+            result = lane.reconcile_logbook(self.settings, {"runs": [{"state": {"phase": "submitted"}}]})
+        self.assertEqual(result["updated"], 0)
+        opened.assert_not_called()
+
+    def test_dry_run_reconciliation_never_opens_sheet(self):
+        with mock.patch.object(lane, "open_google_sheet") as opened:
+            result = lane.reconcile_logbook(self.settings, {"runs": []}, dry_run=True)
+        self.assertEqual(result["updated"], 0)
+        opened.assert_not_called()
 
     def test_raw_identity_cache_avoids_rehashing(self):
         with tempfile.TemporaryDirectory() as directory:
