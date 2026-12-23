@@ -22,7 +22,17 @@ Apply reporting/mariadb/schema.sql as a database owner. The four InnoDB tables
 are chronological_calibrations, run_calibrations, fit_anomalies, and
 pending_measurements. Scientific values use DOUBLE, UTC timestamps use
 DATETIME(6), unzoned display fields remain strings, and evidence/provenance JSON
-remains LONGTEXT.
+remains LONGTEXT. The fit-bearing products also expose the fitted amplitude
+coefficients `abs12`, `abs21`, and `abs22`; these are copied directly from the
+stored fit JSON and are NULL when a fit did not provide them. No gain quantity is
+derived or stored.
+
+For an existing `flash_vna` database, apply the idempotent migration before
+publication (using the `vna_publisher` account or a database administrator):
+
+    mariadb --defaults-extra-file=~/.config/flash-vna/mariadb.cnf flash_vna < reporting/mariadb/migrate_abs_coefficients.sql
+
+The schema file includes the same columns for new installations.
 
 The publisher reads one repeatable-read SQLite snapshot and deletes/reloads all
 four MariaDB tables inside one transaction, handling inserts, updates, removals,

@@ -1,0 +1,18 @@
+-- Idempotent migration for fitted amplitude coefficients.
+-- Run after connecting as vna_publisher to flash_vna.
+USE flash_vna;
+
+ALTER TABLE chronological_calibrations
+    ADD COLUMN IF NOT EXISTS abs12 DOUBLE NULL AFTER q22,
+    ADD COLUMN IF NOT EXISTS abs21 DOUBLE NULL AFTER abs12,
+    ADD COLUMN IF NOT EXISTS abs22 DOUBLE NULL AFTER abs21;
+
+ALTER TABLE run_calibrations
+    ADD COLUMN IF NOT EXISTS abs12 DOUBLE NULL AFTER q22,
+    ADD COLUMN IF NOT EXISTS abs21 DOUBLE NULL AFTER abs12,
+    ADD COLUMN IF NOT EXISTS abs22 DOUBLE NULL AFTER abs21;
+
+ALTER TABLE fit_anomalies
+    ADD COLUMN IF NOT EXISTS abs12 DOUBLE NULL AFTER q22,
+    ADD COLUMN IF NOT EXISTS abs21 DOUBLE NULL AFTER abs12,
+    ADD COLUMN IF NOT EXISTS abs22 DOUBLE NULL AFTER abs21;

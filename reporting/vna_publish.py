@@ -16,6 +16,40 @@ MODES = ("TM010", "TM011", "TM012")
 LOG = logging.getLogger("vna_publish")
 
 
+def extract_amplitudes(result_json):
+    """Return fitted amplitude coefficients from known result envelopes."""
+    empty = {"abs12": None, "abs21": None, "abs22": None}
+    if not result_json:
+        return empty
+    if isinstance(result_json, str):
+        try:
+            result_json = json.loads(result_json)
+        except json.JSONDecodeError:
+            return empty
+    if not isinstance(result_json, dict):
+        return empty
+    envelopes = [
+        result_json,
+        result_json.get("parameters"),
+        result_json.get("selected", {}).get("values"),
+        result_json.get("fit", {}).get("selected", {}).get("values"),
+        result_json.get("fit", {}).get("parameters"),
+    ]
+    values = {}
+    for name in empty:
+        for envelope in envelopes:
+            if not isinstance(envelope, dict):
+                continue
+            for key in (name, name.capitalize(), name.upper()):
+                if key in envelope:
+                    values[name] = envelope[key]
+                    break
+            if name in values:
+                break
+        values.setdefault(name, None)
+    return values
+
+
 def utc_datetime(value):
     if not value:
         return None
@@ -60,6 +94,7 @@ def snapshot_sqlite(path):
         chronological = []
         for key, session in sessions.items():
             fit = fits.get(key, {})
+            amplitudes = extract_amplitudes(fit.get("result_json"))
             quality = fit.get("quality_flags") or session.get("quality_flags") or "[]"
             chronological.append({
                 "session_key": key, "identifier": session["identifier"],
@@ -74,6 +109,7 @@ def snapshot_sqlite(path):
                 "f0_hz": fit.get("f0_hz"), "loaded_q": fit.get("loaded_q"),
                 "q0": fit.get("q0"), "beta1": fit.get("beta1"),
                 "beta2": fit.get("beta2"), "q22": fit.get("q22"),
+                **amplitudes,
                 "chi2_ndof": fit.get("chi2_ndof"),
                 "fit_status": fit.get("fit_status") or session.get("fit_status"),
                 "quality_flags": quality,
@@ -85,7 +121,7 @@ def snapshot_sqlite(path):
         for row in con.execute("""
             SELECT a.*, s.identifier, s.mode,
                    f.f0_hz, f.loaded_q, f.q0, f.beta1, f.beta2, f.q22,
-                   f.chi2_ndof, f.fit_status, f.quality_flags
+                   f.chi2_ndof, f.fit_status, f.quality_flags, f.result_json
               FROM associations a
               LEFT JOIN sessions s USING(session_key)
               LEFT JOIN fits f USING(session_key)
@@ -95,6 +131,7 @@ def snapshot_sqlite(path):
             item["calibration_completion_utc"] = utc_datetime(
                 item["calibration_completion_utc"])
             item["next_completion_utc"] = utc_datetime(item["next_completion_utc"])
+            item.update(extract_amplitudes(item.get("result_json")))
             run_calibrations.append(item)
         anomalies = [row for row in chronological if (
             row["state"] == "failed" or row["fit_status"] in ("questionable", "failed")
@@ -124,16 +161,19 @@ TABLE_COLUMNS = {
         "session_key", "identifier", "mode", "kind", "start_unzoned", "end_unzoned",
         "completion_utc", "state", "error", "measurement_time_status",
         "measurement_time_source", "fit_execution_utc", "f0_hz", "loaded_q", "q0",
-        "beta1", "beta2", "q22", "chi2_ndof", "fit_status", "quality_flags"),
+        "beta1", "beta2", "q22", "abs12", "abs21", "abs22", "chi2_ndof",
+        "fit_status", "quality_flags"),
     "fit_anomalies": (
         "session_key", "identifier", "mode", "kind", "start_unzoned", "end_unzoned",
         "completion_utc", "state", "error", "measurement_time_status",
         "measurement_time_source", "fit_execution_utc", "f0_hz", "loaded_q", "q0",
-        "beta1", "beta2", "q22", "chi2_ndof", "fit_status", "quality_flags"),
+        "beta1", "beta2", "q22", "abs12", "abs21", "abs22", "chi2_ndof",
+        "fit_status", "quality_flags"),
     "run_calibrations": (
         "run", "mode", "session_key", "identifier", "calibration_completion_utc",
         "next_completion_utc", "status", "evidence_json", "f0_hz", "loaded_q", "q0",
-        "beta1", "beta2", "q22", "chi2_ndof", "fit_status", "quality_flags"),
+        "beta1", "beta2", "q22", "abs12", "abs21", "abs22", "chi2_ndof",
+        "fit_status", "quality_flags"),
     "pending_measurements": (
         "filename", "path", "mode", "port", "reason", "details_json",
         "first_seen_utc", "last_seen_utc"),
@@ -207,6 +247,13 @@ def main(argv=None):
         validate_products(products)
         for table, rows in products.items():
             LOG.info("snapshot %s: %d records", table, len(rows))
+        fit_rows = products["chronological_calibrations"]
+        complete_rows = [row for row in fit_rows if row["state"] == "completed"]
+        with_coefficients = sum(all(row[name] is not None
+                                    for name in ("abs12", "abs21", "abs22"))
+                                for row in complete_rows)
+        LOG.info("amplitude coefficients: %d/%d completed sessions have abs12/abs21/abs22",
+                 with_coefficients, len(complete_rows))
         if args.dry_run:
             LOG.info("dry run: MariaDB was not contacted and SQLite was not modified")
             return 0

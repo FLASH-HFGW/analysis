@@ -435,6 +435,12 @@ errors, pending records, and association evidence. The launcher sources
 development CVMFS, keeps its lock and UTC logs under the operational directory,
 and uses an on-demand verified SSH tunnel through ~/.ssh/flash_psge.
 
+The publisher now also exposes the fitted `abs12`, `abs21`, and `abs22`
+coefficients in the three fit-bearing MariaDB products. They are recovered from
+stored fit JSON without rerunning fits; missing values remain NULL. Existing
+databases use the idempotent `reporting/mariadb/migrate_abs_coefficients.sql`
+migration before the next publication.
+
 The dashboard reporting/grafana/vna_dashboard.json is UTC, point-based,
 completed-session-only, and defaults to 30 days. Counters and anomaly/pending
 tables are database-wide; associations are temporal evidence, not verified

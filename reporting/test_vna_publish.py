@@ -90,7 +90,7 @@ class PublicationTest(unittest.TestCase):
                 );
                 CREATE TABLE fits (
                     session_key, completed_utc, f0_hz, loaded_q, q0, beta1, beta2,
-                    q22, chi2_ndof, fit_status, quality_flags
+                    q22, chi2_ndof, fit_status, quality_flags, result_json
                 );
                 CREATE TABLE associations (
                     run, mode, session_key, calibration_completion_utc,
@@ -106,7 +106,8 @@ class PublicationTest(unittest.TestCase):
                 );
                 INSERT INTO fits VALUES (
                     'key', '2026-12-17T09:00:01Z', 8e9, 20000, NULL,
-                    1, NULL, 0, 1, 'questionable', '["flag"]'
+                    1, NULL, 0, 1, 'questionable', '["flag"]',
+                    '{\"fit\":{\"selected\":{\"values\":{\"Abs12\":0.125,\"Abs21\":2.5,\"Abs22\":3.75}}}}'
                 );
                 INSERT INTO associations VALUES (
                     680, 'TM010', 'key', '2026-12-17T09:00:00Z',
@@ -141,6 +142,8 @@ class PublicationTest(unittest.TestCase):
         self.assertEqual(row["first_seen_utc"], datetime(2026, 12, 17, 9, 0, 0, 123456))
         self.assertEqual(row["last_seen_utc"], datetime(2026, 12, 17, 9, 1))
         self.assertEqual(products["chronological_calibrations"][0]["q0"], None)
+        self.assertEqual(products["chronological_calibrations"][0]["abs12"], 0.125)
+        self.assertEqual(products["run_calibrations"][0]["abs21"], 2.5)
 
     def test_full_reload_all_tables_and_preserve_null(self):
         dest = Destination()
@@ -175,6 +178,34 @@ class PublicationTest(unittest.TestCase):
                 connect=lambda **kwargs: self.fail("unexpected database connection"))}):
             with self.assertRaisesRegex(ValueError, "first_seen_utc"):
                 publisher.publish(self.config, products)
+
+    def test_extracts_all_historical_json_envelopes(self):
+        self.assertEqual(publisher.extract_amplitudes({
+            "parameters": {"Abs12": 1, "Abs21": 2, "Abs22": 3}}),
+            {"abs12": 1, "abs21": 2, "abs22": 3})
+        self.assertEqual(publisher.extract_amplitudes({
+            "selected": {"values": {"Abs12": 4, "Abs21": 5, "Abs22": 6}}}),
+            {"abs12": 4, "abs21": 5, "abs22": 6})
+        self.assertEqual(publisher.extract_amplitudes({
+            "fit": {"selected": {"values": {"Abs12": 7, "Abs21": 8, "Abs22": 9}}}}),
+            {"abs12": 7, "abs21": 8, "abs22": 9})
+
+    def test_archived_fit_results_have_amplitudes(self):
+        records = __import__("json").loads(
+            (REPORTING / "vna_calibration_20261125/source_snapshot.json").read_text())
+        def with_parameters(value):
+            if isinstance(value, dict):
+                if "parameters" in value and isinstance(value["parameters"], dict):
+                    yield value["parameters"]
+                for child in value.values():
+                    yield from with_parameters(child)
+            elif isinstance(value, list):
+                for child in value:
+                    yield from with_parameters(child)
+        records = list(with_parameters(records))
+        self.assertGreater(len(records), 0)
+        extracted = [publisher.extract_amplitudes(record) for record in records]
+        self.assertTrue(all(all(value is not None for value in row.values()) for row in extracted))
 
     def test_dry_run_does_not_connect(self):
         config_path = Path(self.temp.name) / "publisher.ini"
