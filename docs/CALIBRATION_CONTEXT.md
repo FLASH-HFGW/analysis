@@ -1,5 +1,250 @@
 # FLASH/QUAX VNA calibration context
 
+## Current handover — 24 December 2026 (Europe/Rome)
+
+**Read this section first.** It supersedes the earlier operational statements
+about pending backlog, inactive cron, unpublished SQL products and proposed
+Grafana deployment. The older sections below are historical evidence, not
+current instructions. This is a documentation-only closing checkpoint based
+on the GitHub branch, recovered FLASH project conversations, the saved
+24 December L5 context and the operator's latest confirmation that the
+workflow is working correctly. It is not a fresh inspection of live data or
+services.
+
+### Repository and working policy
+
+- Repository: FLASH-HFGW/analysis; dedicated branch `vna-calibration`.
+  The last software commit verified on GitHub before this documentation
+  checkpoint was `e06bfed6ee1cc4a0719fd8cb7432ac415609a7d9`
+  (publish fitted amplitude coefficients).
+- On the PSGE UI use
+  `/home/mazzitel/HFGW/worktrees/vna-calibration`, not the main analysis
+  checkout and not the original experimental branch.
+- Infrastructure is separately versioned in
+  [FLASH-HFGW/services, docs/PSGE.md](https://github.com/FLASH-HFGW/services/blob/main/docs/PSGE.md).
+  The earlier integration acceptance was recorded in services commit
+  `1f5b0b114719cf394ef62488b05f858bf5d45ab0`.
+- Start from the [user guide](VNA_CALIBRATION.md),
+  [tutorial](VNA_TUTORIAL.md), [publication guide](VNA_PUBLICATION.md)
+  and this context. Check the actual branch HEAD before work. Prefer scoped
+  commits and fast-forward synchronization; do not force-push or modify
+  unrelated worktrees. The operator runs live commands, submissions and
+  deployment; Codex handles software, targeted tests and versioning.
+- Do not repeat completed fits, archived replay, installation, schema
+  migration or deployment. Keep VNA science and publication separate from
+  ROOT v3.2 production, HTCondor and DAQ services. Keep credentials, raw
+  data, SQLite, operational output and logs outside Git.
+
+### Accepted operational workflow
+
+The operator confirms on 24 December that the VNA workflow is functioning,
+including the incremental update, MariaDB publication and Grafana access.
+The verified installation on PSGE uses development CVMFS
+`/cvmfs/mazzitel-personalrepo.infn.it` via
+`source reporting/vna_environment.sh development`. Python 3.9.25,
+NumPy 2.0.2, iminuit 2.33.0 and the other dependencies are documented in
+`reporting/vna_dependencies.json`; PyMySQL is also available for publication.
+Avoid temporary or user-local dependency fallbacks. The three archived
+CVMFS witnesses reproduced f0, QL and chi-square/ndof exactly, with unchanged
+classification; this is a targeted scalar test, not a proof of equality
+for every parameter or future session.
+
+```text
+Raw VNA S12/S21/S22 traces
+    -> reporting/vna_update.py (fit_paths from reporting/vna_fit.py)
+    -> local SQLite + CSV exports + temporal run/mode associations
+    -> reporting/vna_publish.sh (strict on-demand SSH tunnel)
+    -> flash01 / MariaDB flash_vna
+    -> Grafana read-only monitoring and SQL-derived L5 gain
+```
+
+- Raw directory: `/home/mazzitel/flash-data/data/LNF/calib`.
+  Reference fitter:
+  `/home/mazzitel/HFGW/worktrees/run2-run3-pilot/comparison/root-pilot`
+  (external, hash-checked; do not modify).
+- Operational root:
+  `/home/mazzitel/HFGW/analysis-work/vna-operational`;
+  authoritative local database `vna.sqlite3`, exports in `exports/`,
+  launcher locks and daily UTC logs in the operational area.
+  The four CSV/table products are `chronological_calibrations`,
+  `run_calibrations`, `fit_anomalies` and `pending_measurements`.
+- The first live incremental processing completed 205 of 207 new sessions,
+  persisted two failed records and found zero new complete sessions at the
+  next dry run. Commit `1c59ad4` repaired measurement timestamps separately
+  from fit execution time, backed up SQLite by its backup API, recomputed
+  23,784 associations over 7,928 runs, and included errors in the anomaly
+  export without refitting. These counts describe the December 16 snapshot.
+- Idempotency: ordered port hashes identify sessions; completed and
+  questionable results and recorded failures are not automatically refit.
+  Incomplete or ambiguous input is kept pending. Use
+  `python3 reporting/vna_update.py status` for current state, and
+  `update --dry-run` only when a discovery preview is needed.
+  `init` is a bootstrap operation, not a normal recurring step.
+- The standalone fitter takes the three traces for one explicit mode;
+  optional plots/JSON and complete provenance are available. QL, Q0,
+  frequency and beta2 must be available in fit-bearing output together
+  with other fit parameters and quality information.
+- The operator's pasted December 17 crontab showed the VNA update launcher
+  every 15 minutes. A combined update-then-publish command was discussed;
+  the exact final publication cron line/cadence was not captured in the
+  recovered transcript. The December 24 operator confirmation supersedes
+  the earlier unresolved operational status; do not infer an exact current
+  crontab or change it merely to close this checkpoint.
+- Publication uses a consistent SQLite snapshot and transactionally
+  replaces all four dedicated MariaDB InnoDB tables, rolling back on
+  failure. It does not refit or modify SQLite. The successful live
+  publication and Grafana integration were operator-confirmed on December 17.
+  The previously failed pending-timestamp mapping was corrected.
+- PSGE requires neither root nor Docker. The deployed SSH alias is
+  `flash01-vna`, local endpoint `127.0.0.1:13306`, forwarding-only
+  account on flash01's restricted bastion (port 9022), remote target
+  `mariadb:3306` on the internal SQL network; not a public SQL port.
+  The launcher verifies host/control status, locks and cleans up the
+  short-lived tunnel. Configuration and dedicated key/password are local
+  protected files (see publication and services guides). The publisher
+  account has DML, not ALTER; Grafana has a distinct SELECT-only account.
+  Schema migrations are administered separately. Never broaden privileges
+  or re-create working credentials as part of scientific analysis.
+
+### Latest amplitude publication checkpoint (December 23)
+
+Commit `e06bfed` added nullable DOUBLE fields `abs12`, `abs21`,
+`abs22` in the three fit-bearing MariaDB tables and an idempotent
+`reporting/mariadb/migrate_abs_coefficients.sql`. The publisher obtains
+them directly from stored fit JSON, including historical/adaptive value
+layouts. It preserves NULL and does not derive or store gain, rerun fits
+or change association semantics. Ten tests passed. The last reported
+local dry run had 525 chronological sessions, 28,968 run/mode association
+rows, 173 anomalies and 136 pending measurements; 523/523 completed
+sessions contained all three amplitudes. **These are dry-run counts, not
+current production SQL counts.** The operator reported migration,
+publication and Grafana Explore verification successful on December 23.
+No migration or refit is required just to resume analysis.
+
+### L5 gain and Grafana
+
+The objective is a measurement- and mode-dependent RF readout-line gain
+for subsequent run-by-run PSD and noise-temperature analysis. The
+convention in the previous L5 derivation maps VNA S21, S22 and S12 to
+routes S53, S51 and S31 respectively. For positive finite fitted linear
+magnitude coefficients:
+
+```text
+G_L5_dB = 10 * log10(Abs21 * Abs22 / Abs12)
+G_L5_linear = Abs21 * Abs22 / Abs12  # power gain
+```
+
+In SQL compute the logarithms separately as
+`10*(LOG10(abs21)+LOG10(abs22)-LOG10(abs12))`; omit missing/invalid
+coefficients rather than substitute a value. Reference fits (November
+25) are cross-checks, never forced constants:
+
+| Mode | Run 680 FET (dB) | Run 1429 TWPA (dB) |
+| --- | ---: | ---: |
+| TM010 | 67.474 | 81.025 |
+| TM011 | 66.657 | 76.612 |
+| TM012 | 66.874 | 75.307 |
+
+Use the dedicated `FLASH VNA MariaDB` datasource (database `flash_vna`,
+UTC), not the separate `flash` datasource. Grafana:
+https://grafana.flash.cloud.infn.it. The existing calibration-monitor
+dashboard uses `reporting/grafana/vna_dashboard.json`; deployment-specific
+configuration belongs to the services repo. The independent
+**FLASH — VNA L5 Gain Calibration** dashboard has UID `flash-vna-l5-gain`
+and a saved import artifact `flash-vna-l5-gain.json`, updated on December 24
+with a Markdown scientific vademecum. It has a time trend and histogram
+for each mode, default 30-day range, 5-minute refresh, 0.5 dB histogram bins,
+fit-status filter, green validated/orange questionable/red failed, and
+separate counts for failed sessions without numerical gain.
+Use one row per calibration session for distributions; repeated
+run associations would bias histograms. The JSON/query logic was
+checked synthetically and Explore was operator-verified; the exact
+latest live dashboard export was not independently retrieved or
+committed to GitHub during this context checkpoint. Before further
+dashboard edits, preserve the live export and version the accepted
+canonical JSON/deployment-specific configuration in the appropriate repos.
+
+### Scientific limits and outstanding questions (not operational blockers)
+
+- The immutable December 4 archive includes 185 TWPA triplets and three
+  separate Run 680 FET references; 147 adaptive fits, 92 validated and
+  55 questionable (54 TM010 plus one TM011). These historical counts
+  differ from the growing operational SQLite database.
+- Simultaneous magnitude fit with S12/S21/S22 relative weights 5%, 2%,
+  2%, and MIGRAD/HESSE. Adaptive beta1 gauge per mode is
+  0.001122/0.071/0.0566; QL = Q0/(1+beta1+beta2).
+  f0 and QL are invariant under the exact scale symmetry, whereas Q0,
+  couplings and some amplitudes are gauge-dependent. q22 is a reflection
+  model parameter, not tau. Any decay time derived from f0/QL must state
+  its amplitude versus energy convention.
+- For adaptive results, validated means a valid selected fit with no
+  flags; questionable means valid with one or more diagnostic flags;
+  failed means no valid result. A questionable fit is not simply a
+  nonconvergent fit. The large relative residual flag uses chi-square/ndof
+  >= 3; other flags concern inaccurate covariance or unavailable QL
+  uncertainty, a parameter at its bound, sensitivity to ±1.5/±3 linewidth
+  windows or beta2 starting values 0.5/1.5. Window sensitivity thresholds
+  include QL spread >5% or f0 spread > max(one frequency step, 2% measured
+  linewidth); seed comparison uses QL >5% or f0 >2% of linewidth; an invalid
+  alternative also flags the result. Historical classifications may
+  follow earlier criteria. These checks are model diagnostics, not
+  independent absolute uncertainty estimates. There is not yet a gain-specific
+  stability/uncertainty criterion. TM010 residual behavior remains a
+  scientific question.
+- Time adjacency and BOR/EOR fit pointers alone do not prove which VNA
+  calibration was actually used or physically applicable to a run.
+  Keep association evidence/status and fit classification separate;
+  preserve missing/ambiguous states, exact session keys and measurement
+  times. RF routing, pump/switch state, mode selection and interior
+  configuration changes remain relevant. No absolute end-to-end RF-to-ADC
+  calibration is certified.
+- Check whether the combination Abs21*Abs22/Abs12 is gauge invariant
+  under the actual reflection model and quantify its window/seed
+  sensitivity before asserting absolute L5 accuracy.
+- PSD normalization: for a correctly normalized ADC PSD in V^2/Hz and
+  forward amplitude response K(f), the candidate relation is
+  PSD_RF = PSD_ADC/[K(f)^2 * 10^(G_RF_dB/10)] and
+  T_eq = PSD_RF * IQ_power_factor/(50 ohm * k_B). Do not divide by bin
+  width again. Verify whether K is forward or inverse and the complex
+  I/Q vs real RF spectral convention. A noise temperature of order 1 K
+  (Valeria Spasiano thesis) is a cross-check, not an imposed calibration.
+  The archived v4(1) noise script used 81.025+3 dB labelled cable and an
+  additional -3 dB IQ power factor (effective 87.025 dB). A later
+  decision removes the cable term and retains the 3 dB I/Q correction
+  (effective 84.025 dB). Resolve the reference-plane/convention discrepancy
+  against measured chain and thesis before applying to all runs; do not
+  double-count corrections or embed them in SQL-derived G(L5).
+  The prior PSD work used PCHIP interpolation of the K-factor file without
+  extrapolation and examined the signed-IF region around 1.25 MHz
+  (0.75–1.75 MHz), normalized PSD/noise-temperature and IQ distributions.
+
+### Next scientific work, only as requested
+
+1. Examine measured L5 gain distributions and time trends by mode and
+   quality class; compare with the historical FET/TWPA references.
+2. Quantify gain sensitivity to model/gauge, fit window and seed using
+   existing trials first; investigate TM010 residuals and gain-specific
+   acceptance criteria only as justified.
+3. Build a read-only run/mode calibration lookup or immutable export,
+   retaining session identity, fit quality and association evidence.
+   Do not silently use failed or unresolved associations in PSD analysis.
+4. Reconcile K-factor, cable, I/Q and RF/ADC reference plane conventions
+   before changing physical PSD/noise-temperature normalization or
+   ROOT production code.
+5. Keep subsequent scientific decisions and operational changes versioned
+   here. No refit, DB update, schema migration, cron change, deployment or
+   live-system test is part of this documentation-only checkpoint.
+
+### Related records
+
+The other FLASH conversations on L5/PSD and on the services/tunnel
+integration were cross-checked for this handover. The companion saved
+scientific context is `FLASH_VNA_L5_CONTEXT_2026-12-24.md`; the
+chronological trends presentation is
+`FLASH_QUAX_VNA_chronological_trends_EN.pptx` (English, November 15 onward,
+historical snapshot). Consult the current operational SQL/CSV for new
+measurements rather than treating those presentations as live data.
+
 ## November 25 recovery baseline
 
 The dedicated worktree starts at presentation commit
